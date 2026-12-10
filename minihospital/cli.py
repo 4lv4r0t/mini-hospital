@@ -55,7 +55,8 @@ def _cmd_tournament(args: argparse.Namespace) -> int:
     print(format_comparison(resultados))
     ganador = winner(resultados)
     print(f"\nGanador: '{ganador.agent_name}' "
-          f"({ganador.scoreboard.saved} salvados).")
+          f"(score {ganador.scoreboard.composite_score}/100, "
+          f"{ganador.scoreboard.saved} salvados).")
     return 0
 
 

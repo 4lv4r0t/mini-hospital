@@ -276,12 +276,18 @@ class Scoreboard:
     eficiencia operativa. Lo rellena el modulo `scoring`.
     """
 
+    # --- Resultados de pacientes ---
     saved: int = 0                  # pacientes dados de alta
     deceased: int = 0               # pacientes fallecidos
     total_patients: int = 0         # pacientes que pasaron por urgencias
     avg_wait_to_treatment: float = 0.0  # espera media hasta el primer tratamiento
-    peak_occupancy: float = 0.0     # saturacion maxima alcanzada (0..1)
-    avg_occupancy: float = 0.0      # saturacion media a lo largo de la partida
+    # --- Eficiencia operativa ---
+    peak_occupancy: float = 0.0     # saturacion maxima de camas (0..1)
+    avg_occupancy: float = 0.0      # saturacion media de camas (0..1)
+    avg_length_of_stay: float = 0.0  # LOS: estancia media en cama de los dados de alta
+    throughput: float = 0.0         # altas por turno
+    diagnostic_utilization: float = 0.0  # uso medio de la estacion diagnostica (0..1)
+    total_turns: int = 0            # duracion de la partida (turnos)
 
     @property
     def survival_rate(self) -> float:
@@ -289,3 +295,26 @@ class Scoreboard:
         if self.total_patients == 0:
             return 0.0
         return self.saved / self.total_patients
+
+    @property
+    def composite_score(self) -> float:
+        """Score compuesto del CES en [0, 100].
+
+        Premia salvar pacientes y penaliza colapsar el sistema. Refleja el
+        criterio del articulo: recompensar decisiones que mejoran el cuidado
+        SIN comprometer la funcion del sistema, y penalizar sobre-optimizar un
+        solo eje. Es una combinacion ponderada, no una verdad clinica.
+
+          - Eje paciente (70%): tasa de supervivencia.
+          - Eje operativo (30%): penaliza saturacion media alta y esperas largas.
+        """
+        eje_paciente = self.survival_rate
+
+        # Penalizacion operativa: saturacion media y espera normalizada.
+        # Una espera de ~5 turnos ya se considera mala (normaliza a 1).
+        espera_norm = min(1.0, self.avg_wait_to_treatment / 5.0)
+        salud_operativa = 1.0 - (0.5 * self.avg_occupancy + 0.5 * espera_norm)
+        salud_operativa = max(0.0, salud_operativa)
+
+        score = 0.7 * eje_paciente + 0.3 * salud_operativa
+        return round(100 * score, 1)

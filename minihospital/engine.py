@@ -104,7 +104,10 @@ class Simulation:
         self._progress(turn)
 
         # 6. El marcador registra el turno (con el estado ya actualizado).
-        self._tracker.record_turn(self._build_state(turn))
+        self._tracker.record_turn(
+            self._build_state(turn),
+            diagnostic_utilization=self._station.utilization,
+        )
 
         if self.verbose:
             self._log_turn(turn)

@@ -42,23 +42,31 @@ def run_tournament(
 def format_comparison(resultados: list[SimulationResult]) -> str:
     """Formatea una tabla comparativa de los marcadores de cada agente."""
     cabecera = (
-        f"{'agente':<10}{'salvados':>10}{'fallec.':>10}"
-        f"{'superv.':>10}{'espera':>10}{'sat.pico':>10}"
+        f"{'agente':<10}{'salvados':>9}{'fallec.':>9}{'superv.':>9}"
+        f"{'espera':>8}{'sat.med':>8}{'LOS':>6}{'throu.':>8}{'SCORE':>8}"
     )
     lineas = [cabecera, "-" * len(cabecera)]
     for r in resultados:
         b = r.scoreboard
         lineas.append(
-            f"{r.agent_name:<10}{b.saved:>10}{b.deceased:>10}"
-            f"{b.survival_rate:>9.0%}{b.avg_wait_to_treatment:>10.1f}"
-            f"{b.peak_occupancy:>9.0%}"
+            f"{r.agent_name:<10}{b.saved:>9}{b.deceased:>9}"
+            f"{b.survival_rate:>8.0%}{b.avg_wait_to_treatment:>8.1f}"
+            f"{b.avg_occupancy:>8.0%}{b.avg_length_of_stay:>6.1f}"
+            f"{b.throughput:>8.2f}{b.composite_score:>8}"
         )
     return "\n".join(lineas)
 
 
 def winner(resultados: list[SimulationResult]) -> SimulationResult:
-    """Devuelve el agente ganador: mas salvados, desempatando por menos espera."""
+    """Devuelve el agente ganador por SCORE COMPUESTO (ambos ejes del CES).
+
+    Desempata por mas salvados y, en ultimo caso, por menos espera.
+    """
     return max(
         resultados,
-        key=lambda r: (r.scoreboard.saved, -r.scoreboard.avg_wait_to_treatment),
+        key=lambda r: (
+            r.scoreboard.composite_score,
+            r.scoreboard.saved,
+            -r.scoreboard.avg_wait_to_treatment,
+        ),
     )

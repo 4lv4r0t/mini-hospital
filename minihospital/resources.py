@@ -39,6 +39,14 @@ class DiagnosticStation:
     def queue_length(self) -> int:
         return len(self._queue)
 
+    @property
+    def utilization(self) -> float:
+        """Fraccion [0,1] de la capacidad en uso: min(cola, capacidad)/capacidad."""
+        if self.capacity_per_turn <= 0:
+            return 0.0
+        en_proceso = min(len(self._queue), self.capacity_per_turn)
+        return en_proceso / self.capacity_per_turn
+
     def process_turn(self) -> list[Patient]:
         """Avanza un turno de proceso. Devuelve los pacientes recien diagnosticados.
 

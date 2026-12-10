@@ -139,6 +139,36 @@ class TestSmoke(unittest.TestCase):
         blind = run_simulation(config, make_agent("ia"), info_level=InfoLevel.BLIND)
         self.assertGreaterEqual(full.scoreboard.saved, blind.scoreboard.saved)
 
+    # --- Fase 3: metricas operativas y score compuesto ---
+
+    def test_metricas_operativas_en_rango(self):
+        config = get_scenario("saturado")
+        b = run_simulation(config, make_agent("ia")).scoreboard
+        self.assertEqual(b.total_turns, config.total_turns)
+        self.assertGreaterEqual(b.throughput, 0.0)
+        self.assertGreaterEqual(b.avg_length_of_stay, 0.0)
+        self.assertTrue(0.0 <= b.diagnostic_utilization <= 1.0)
+        self.assertTrue(0.0 <= b.composite_score <= 100.0)
+
+    def test_throughput_coincide_con_salvados_por_turno(self):
+        config = get_scenario("base")
+        b = run_simulation(config, make_agent("ia")).scoreboard
+        self.assertAlmostEqual(b.throughput, b.saved / b.total_turns, places=6)
+
+    def test_score_compuesto_premia_salvar_sin_colapsar(self):
+        # Un marcador con mas supervivencia y menos saturacion debe puntuar mas.
+        from minihospital.models import Scoreboard
+
+        bueno = Scoreboard(
+            saved=8, deceased=2, total_patients=10,
+            avg_wait_to_treatment=1.0, avg_occupancy=0.5,
+        )
+        malo = Scoreboard(
+            saved=4, deceased=6, total_patients=10,
+            avg_wait_to_treatment=4.0, avg_occupancy=0.95,
+        )
+        self.assertGreater(bueno.composite_score, malo.composite_score)
+
 
 if __name__ == "__main__":
     unittest.main()
