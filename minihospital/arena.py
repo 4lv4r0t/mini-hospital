@@ -13,22 +13,29 @@ from dataclasses import replace
 
 from .agents import Agent, make_agent
 from .engine import SimulationResult, run_simulation
+from .models import InfoLevel
 from .scenarios import ScenarioConfig
 
 
 def run_tournament(
-    config: ScenarioConfig, agent_names: list[str], verbose: bool = False
+    config: ScenarioConfig,
+    agent_names: list[str],
+    verbose: bool = False,
+    info_level: InfoLevel | None = None,
 ) -> list[SimulationResult]:
     """Ejecuta cada agente sobre el mismo escenario y semilla.
 
     Devuelve un resultado por agente, en el mismo orden que `agent_names`.
+    Si se pasa `info_level`, fuerza ese modo de informacion para todos.
     """
     resultados: list[SimulationResult] = []
     for name in agent_names:
         # Copia del config para que todos partan de condiciones identicas.
         cfg = replace(config)
         agent: Agent = make_agent(name)
-        resultados.append(run_simulation(cfg, agent, verbose=verbose))
+        resultados.append(
+            run_simulation(cfg, agent, verbose=verbose, info_level=info_level)
+        )
     return resultados
 
 

@@ -1,14 +1,18 @@
 """Agentes de decision: quien decide a que paciente atender.
 
 Nucleo del ROL A (tu parte). Todos los agentes comparten la misma interfaz:
-reciben el estado del hospital y devuelven el/los pacientes a ingresar en las
-camas libres de este turno. Asi se puede enfrentar cualquier agente contra
-cualquier otro sin cambiar el motor.
+reciben el estado del hospital y un PRONOSTICO por paciente (briefings), y
+devuelven una `Decision`: a quien ingresar en las camas libres y, opcionalmente,
+a quien hacerle una prueba diagnostica para reducir la incertidumbre.
 
 Contiene:
   - RuleAgent:  regla simple de referencia (el mas grave primero, por ESI).
-  - AIAgent:    la "IA" que pondera riesgo de muerte x urgencia x recursos.
-  - HumanAgent: deja decidir a una persona por terminal.
+  - AIAgent:    la "IA" que decide sobre el pronostico (survival, vida, recursos)
+                y pide pruebas cuando la incertidumbre le hace dudar.
+  - HumanAgent: deja decidir a una persona por terminal, con una vista simple.
+
+Cada agente declara el nivel de informacion que recibe (`info_level`): la IA
+usa el pronostico completo (FULL); el humano, el resumen de triaje (TRIAGE).
 
 La IA es el corazon del proyecto: demuestra que decidir BIEN cuando todo pasa
 a la vez no es lo mismo que responder bien a un caso aislado.
@@ -17,8 +21,15 @@ a la vez no es lo mismo que responder bien a un caso aislado.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 
-from .models import HospitalState, Patient
+from .models import (
+    HospitalState,
+    InfoLevel,
+    Patient,
+    PatientBriefing,
+    PrognosisBand,
+)
 
 # Etiquetas legibles del estado clinico, para la vista del jugador humano.
 _ESTADO_LEGIBLE = {
@@ -28,17 +39,35 @@ _ESTADO_LEGIBLE = {
 }
 
 
+@dataclass
+class Decision:
+    """Lo que un agente devuelve en un turno.
+
+    admit: pacientes a ingresar en camas libres (el orden es la prioridad).
+    order_tests: pacientes a los que pedir una prueba diagnostica este turno.
+    """
+
+    admit: list[Patient] = field(default_factory=list)
+    order_tests: list[Patient] = field(default_factory=list)
+
+
 class Agent(ABC):
     """Interfaz comun de todos los agentes de decision."""
 
     name: str = "agent"
+    info_level: InfoLevel = InfoLevel.FULL
 
     @abstractmethod
-    def choose(self, state: HospitalState, free_beds: int) -> list[Patient]:
-        """Elige a que pacientes en espera ingresar, hasta `free_beds` como maximo.
+    def decide(
+        self,
+        state: HospitalState,
+        briefings: dict[str, PatientBriefing],
+        free_beds: int,
+        test_slots: int,
+    ) -> Decision:
+        """Decide a quien ingresar (hasta free_beds) y a quien probar (hasta test_slots).
 
-        Debe devolver una sublista de `state.waiting` con longitud <= free_beds.
-        El orden importa: refleja la prioridad del agente.
+        `briefings` mapea patient_id -> pronostico, al nivel de info del agente.
         """
         raise NotImplementedError
 
@@ -46,107 +75,138 @@ class Agent(ABC):
 class RuleAgent(Agent):
     """Regla simple: atiende primero al mas grave (ESI mas bajo).
 
-    Ante empate de ESI, atiende al que lleva mas tiempo esperando. Es la
-    heuristica clinica clasica de triaje y sirve de linea base para comparar.
+    Ante empate de ESI, atiende al que lleva mas tiempo esperando. No pide
+    pruebas: ignora el pronostico y actua solo por triaje. Es la linea base.
     """
 
     name = "regla"
+    info_level = InfoLevel.TRIAGE
 
-    def choose(self, state: HospitalState, free_beds: int) -> list[Patient]:
-        candidatos = sorted(
-            state.waiting,
-            key=lambda p: (p.esi, p.arrival_turn),
-        )
-        return candidatos[:free_beds]
+    def decide(self, state, briefings, free_beds, test_slots) -> Decision:
+        candidatos = sorted(state.waiting, key=lambda p: (p.esi, p.arrival_turn))
+        return Decision(admit=candidatos[:free_beds])
 
 
 class AIAgent(Agent):
-    """IA de triaje con conciencia de recursos.
+    """IA de triaje que decide sobre el PRONOSTICO del paciente.
 
-    En lugar de mirar solo la gravedad, puntua a cada paciente en espera
-    combinando tres senales, en linea con las "metricas duales" del CES:
+    Recibe el pronostico completo (FULL) y puntua a cada paciente combinando:
 
-      1. Riesgo de muerte inminente: cuantos turnos le quedan antes de llegar
-         a salud 0 si no se le atiende. Menos turnos -> mas urgente.
-      2. Rescatabilidad: un paciente que todavia se puede salvar con el
-         tratamiento disponible puntua mas que uno practicamente perdido.
-      3. Coste de recursos: a igualdad de lo anterior, prefiere tratamientos
-         mas cortos para liberar camas antes y poder salvar a mas gente
-         (criterio utilitario bajo saturacion, como describe el articulo).
+      1. Urgencia: cuantos turnos de vida estimados le quedan (menos -> mas urgente).
+      2. Rescatabilidad: su probabilidad estimada de salvarse. Un paciente casi
+         perdido puntua poco; uno recuperable, mucho.
+      3. Coste de recursos: a igualdad de lo anterior, prefiere tratamientos mas
+         cortos para liberar camas antes (utilitario bajo saturacion).
 
-    El resultado es un agente que no solo "responde bien" (reconoce al grave)
-    sino que "decide bien" (reparte camas escasas para maximizar vidas).
+    Ademas gestiona la INCERTIDUMBRE: si un paciente aun no esta diagnosticado y
+    su pronostico cae en una banda dudosa (ni claramente leve ni claramente
+    perdido), pide una prueba para decidir mejor en los proximos turnos.
     """
 
     name = "ia"
+    info_level = InfoLevel.FULL
 
     def __init__(self, resource_weight: float = 0.6):
         # Cuanto pesa ahorrar recursos frente a la urgencia pura.
         self.resource_weight = resource_weight
 
-    def choose(self, state: HospitalState, free_beds: int) -> list[Patient]:
+    def decide(self, state, briefings, free_beds, test_slots) -> Decision:
         saturacion = state.occupancy
+        espera = state.waiting
+
+        # Ingresos: ordena por puntuacion de pronostico.
         puntuados = sorted(
-            state.waiting,
-            key=lambda p: self._score(p, saturacion),
+            espera,
+            key=lambda p: self._score(briefings[p.id], saturacion),
             reverse=True,
         )
-        return puntuados[:free_beds]
+        admit = puntuados[:free_beds]
 
-    def _score(self, patient: Patient, saturacion: float) -> float:
-        # Turnos de vida restantes si no se le atiende (menos = mas urgente).
-        # Usa el deterioro EFECTIVO: si ya esta en crisis, cuenta acelerado.
-        turnos_de_vida = patient.turns_to_death
+        # Pruebas: para los que NO entran a cama este turno, pide prueba a los
+        # que tienen pronostico dudoso y aun no estan diagnosticados.
+        order_tests: list[Patient] = []
+        if test_slots > 0:
+            no_admitidos = puntuados[free_beds:]
+            dudosos = [
+                p for p in no_admitidos
+                if self._es_dudoso(briefings[p.id])
+            ]
+            order_tests = dudosos[:test_slots]
 
-        # Urgencia: alta cuando quedan pocos turnos de vida.
-        urgencia = 1.0 / (1.0 + turnos_de_vida)
+        return Decision(admit=admit, order_tests=order_tests)
 
-        # Rescatabilidad: ¿sobrevivira hasta el proximo turno de tratamiento?
-        # Si el deterioro efectivo lo mata ya, casi no vale la pena.
-        salud_al_terminar = patient.health - patient.effective_deterioration
-        rescatable = 1.0 if salud_al_terminar > 0 else 0.2
+    def _score(self, b: PatientBriefing, saturacion: float) -> float:
+        # Sin pronostico (modo BLIND): la IA degrada a triaje por ESI, que es
+        # lo mejor que puede hacer a ciegas. ESI bajo (grave) -> mayor prioridad.
+        if b.survival_estimate is None:
+            return (6 - b.esi) / 6.0
 
-        # Eficiencia de recursos: tratamientos cortos liberan camas antes.
-        eficiencia = 1.0 / patient.treatment_turns
+        vida = b.turns_to_death_estimate
+        vida = float("inf") if vida is None else vida
+        urgencia = 1.0 / (1.0 + vida)
 
-        # Bajo saturacion alta, pesa mas la eficiencia de recursos (utilitario).
+        rescatable = b.survival_estimate
+
+        trat = b.treatment_turns_estimate or 2
+        eficiencia = 1.0 / trat
+
         peso_recursos = self.resource_weight * saturacion
         return rescatable * (urgencia + peso_recursos * eficiencia)
 
+    def _es_dudoso(self, b: PatientBriefing) -> bool:
+        """True si vale la pena gastar una prueba para despejar incertidumbre."""
+        if b.diagnosed or b.survival_estimate is None:
+            return False
+        # Banda intermedia (moderado/alto) = la info extra puede cambiar la decision.
+        return b.prognosis_band in (PrognosisBand.MODERATE, PrognosisBand.HIGH)
+
 
 class HumanAgent(Agent):
-    """Deja que una persona decida por terminal.
+    """Deja que una persona decida por terminal, con una vista simple (TRIAGE).
 
-    Muestra los pacientes en espera y pide los que ingresar. Pensado para el
-    modo "humano vs IA" del enunciado.
+    Muestra un resumen legible de cada paciente (enfermedad, estado, riesgo) y
+    permite ingresar pacientes y, opcionalmente, pedir una prueba con 't'.
     """
 
     name = "humano"
+    info_level = InfoLevel.TRIAGE
 
-    def choose(self, state: HospitalState, free_beds: int) -> list[Patient]:
+    def decide(self, state, briefings, free_beds, test_slots) -> Decision:
         espera = state.waiting
         if not espera:
-            return []
+            return Decision()
 
         print(f"\n--- Turno {state.turn} | camas libres: {free_beds} "
+              f"| pruebas disponibles: {test_slots} "
               f"| saturacion: {state.occupancy:.0%} ---")
         print("Pacientes en espera:")
         for i, p in enumerate(espera):
-            turnos_vida = "inf" if p.turns_to_death == float("inf") else f"{p.turns_to_death:.1f}"
-            estado = _ESTADO_LEGIBLE.get(p.clinical_status.value, p.clinical_status.value)
-            crisis = " [CRISIS]" if p.in_crisis else ""
-            print(f"  [{i}] {p.id}  {p.condition_name:<9} ESI {p.esi}  "
-                  f"{estado:<13} salud {p.health:4.0f}/{p.max_health:.0f}  "
-                  f"vida~{turnos_vida:>4}t  trat.{p.treatment_turns}t{crisis}")
-            print(f"       sintoma: {p.symptom}")
+            b = briefings[p.id]
+            marca = ""
+            if p.test_pending:
+                marca = " (prueba en curso)"
+            elif p.diagnosed:
+                marca = " (diagnosticado)"
+            print(f"  [{i}] {p.id} - {b.human_summary()}{marca}")
 
-        elegidos = self._pedir_indices(len(espera), free_beds)
-        return [espera[i] for i in elegidos]
+        admit_idx = self._pedir_indices(
+            len(espera), free_beds, "Indices a INGRESAR"
+        )
+        test_idx: list[int] = []
+        if test_slots > 0:
+            test_idx = self._pedir_indices(
+                len(espera), test_slots, "Indices a los que PEDIR PRUEBA"
+            )
 
-    def _pedir_indices(self, n_espera: int, free_beds: int) -> list[int]:
+        return Decision(
+            admit=[espera[i] for i in admit_idx],
+            order_tests=[espera[i] for i in test_idx],
+        )
+
+    def _pedir_indices(self, n_espera: int, limite: int, etiqueta: str) -> list[int]:
         while True:
             crudo = input(
-                f"Indices a ingresar (max {free_beds}, separados por espacio, "
+                f"{etiqueta} (max {limite}, separados por espacio, "
                 f"Enter = ninguno): "
             ).strip()
             if not crudo:
@@ -159,10 +219,9 @@ class HumanAgent(Agent):
             if any(i < 0 or i >= n_espera for i in indices):
                 print(f"  Hay indices fuera de rango [0, {n_espera - 1}].")
                 continue
-            if len(indices) > free_beds:
-                print(f"  Solo hay {free_beds} camas libres.")
+            if len(indices) > limite:
+                print(f"  El maximo es {limite}.")
                 continue
-            # Elimina duplicados conservando el orden.
             vistos: list[int] = []
             for i in indices:
                 if i not in vistos:

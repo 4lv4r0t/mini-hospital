@@ -16,8 +16,16 @@ import argparse
 
 from .arena import format_comparison, run_tournament, winner
 from .engine import run_simulation
+from .models import InfoLevel
 from .scenarios import SCENARIOS, get_scenario
 from .scoring import format_scoreboard
+
+
+def _parse_mode(mode: str | None) -> InfoLevel | None:
+    """Traduce la opcion --mode a un InfoLevel, o None para usar el del agente."""
+    if mode is None:
+        return None
+    return InfoLevel(mode)
 
 
 def _cmd_play(args: argparse.Namespace) -> int:
@@ -25,10 +33,12 @@ def _cmd_play(args: argparse.Namespace) -> int:
 
     config = get_scenario(args.scenario)
     agent = make_agent(args.agent)
-    print(f"Escenario '{config.name}' | agente '{agent.name}' | "
+    info_level = _parse_mode(args.mode)
+    modo = (info_level or agent.info_level).value
+    print(f"Escenario '{config.name}' | agente '{agent.name}' | modo info '{modo}' | "
           f"camas {config.total_beds} | medicos {config.total_doctors} | "
           f"turnos {config.total_turns}")
-    result = run_simulation(config, agent, verbose=args.verbose)
+    result = run_simulation(config, agent, verbose=args.verbose, info_level=info_level)
     print()
     print(format_scoreboard(result.scoreboard, title=f"MARCADOR ({agent.name})"))
     return 0
@@ -36,8 +46,12 @@ def _cmd_play(args: argparse.Namespace) -> int:
 
 def _cmd_tournament(args: argparse.Namespace) -> int:
     config = get_scenario(args.scenario)
-    print(f"Torneo en escenario '{config.name}' (misma semilla para todos)\n")
-    resultados = run_tournament(config, args.agents, verbose=args.verbose)
+    info_level = _parse_mode(args.mode)
+    nota = f" | modo info '{info_level.value}'" if info_level else ""
+    print(f"Torneo en escenario '{config.name}' (misma semilla para todos){nota}\n")
+    resultados = run_tournament(
+        config, args.agents, verbose=args.verbose, info_level=info_level
+    )
     print(format_comparison(resultados))
     ganador = winner(resultados)
     print(f"\nGanador: '{ganador.agent_name}' "
@@ -77,6 +91,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_play = sub.add_parser("play", help="Juega una partida con un solo agente.")
     p_play.add_argument("--scenario", default="base", help="Nombre del escenario.")
     p_play.add_argument("--agent", default="ia", help="Agente: ia, regla o humano.")
+    p_play.add_argument("--mode", choices=["full", "triage", "blind"], default=None,
+                        help="Nivel de informacion. Por defecto: el del agente "
+                             "(ia=full, regla/humano=triage).")
     p_play.add_argument("--verbose", action="store_true", help="Muestra cada turno.")
     p_play.set_defaults(func=_cmd_play)
 
@@ -84,6 +101,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_tour.add_argument("--scenario", default="saturado", help="Nombre del escenario.")
     p_tour.add_argument("--agents", nargs="+", default=["ia", "regla"],
                         help="Lista de agentes a enfrentar.")
+    p_tour.add_argument("--mode", choices=["full", "triage", "blind"], default=None,
+                        help="Fuerza el nivel de informacion para todos los agentes.")
     p_tour.add_argument("--verbose", action="store_true", help="Muestra cada turno.")
     p_tour.set_defaults(func=_cmd_tournament)
 

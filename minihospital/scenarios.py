@@ -31,6 +31,10 @@ class ScenarioConfig:
     total_doctors: int = 2
     arrivals_per_turn: float = 1.5   # media de llegadas por turno (Poisson)
     seed: int | None = 42
+    # --- Recurso diagnostico (Fase 2) ---
+    # Pruebas (lab/TAC) que se pueden procesar por turno y cuanto tarda cada una.
+    diagnostic_capacity: int = 2
+    diagnostic_turns: int = 1
     # Mezcla de enfermedades: clave de perfil -> peso relativo de aparicion.
     # Si es None, se usa una mezcla uniforme de todos los perfiles.
     condition_weights: dict[str, float] | None = None

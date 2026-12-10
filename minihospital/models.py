@@ -96,6 +96,11 @@ class Patient:
     in_crisis: bool = False
     treatment_start_turn: int | None = None
     resolved_turn: int | None = None
+    # --- Diagnostico (Fase 2) ---
+    # diagnosed=True cuando una prueba (lab/TAC) confirmo el pronostico; mientras
+    # tanto, el pronostico que ve un agente es ESTIMADO (con incertidumbre).
+    diagnosed: bool = False
+    test_pending: bool = False   # True si hay una prueba en cola para este paciente
 
     @classmethod
     def from_condition(
@@ -153,6 +158,77 @@ class Patient:
         if self.in_crisis:
             return self.deterioration * self.crisis_multiplier
         return self.deterioration
+
+
+class InfoLevel(str, Enum):
+    """Cuanta informacion recibe un decisor sobre cada paciente (modos de juego).
+
+    Permite dar un pronostico rico a un modelo especializado y uno simple a un
+    humano, o escenarios mas dificiles con informacion oculta.
+    """
+
+    FULL = "full"       # pronostico completo con numeros: para la IA / modelo
+    TRIAGE = "triage"   # lo esencial legible: modo humano por defecto
+    BLIND = "blind"     # solo sintoma y ESI, sin pronostico: modo dificil
+
+
+class PrognosisBand(str, Enum):
+    """Banda cualitativa de riesgo, legible para humanos."""
+
+    LOW = "low"
+    MODERATE = "moderate"
+    HIGH = "high"
+    SEVERE = "severe"
+
+
+@dataclass
+class PatientBriefing:
+    """Pronostico de un paciente que recibe un agente para decidir.
+
+    Es una VISTA derivada del paciente, no el paciente en si: el agente nunca
+    ve los atributos ocultos directamente, solo este resumen. Segun el
+    `InfoLevel` trae mas o menos detalle, y segun el estado diagnostico los
+    numeros son estimados (con margen) o confirmados.
+
+    Campos siempre presentes (incluso en BLIND):
+        patient_id, condition_name, symptom, esi.
+    Campos de pronostico (None en BLIND):
+        clinical_status, prognosis_band, survival_estimate,
+        turns_to_death_estimate, estimate_margin, treatment_turns_estimate,
+        diagnosed.
+    """
+
+    patient_id: str
+    esi: int
+    condition_name: str
+    symptom: str
+    info_level: InfoLevel
+    clinical_status: ClinicalStatus | None = None
+    prognosis_band: PrognosisBand | None = None
+    survival_estimate: float | None = None          # prob. estimada de salvarse [0,1]
+    turns_to_death_estimate: float | None = None     # turnos de vida estimados
+    estimate_margin: float | None = None             # +/- margen de la estimacion
+    treatment_turns_estimate: int | None = None      # coste estimado de tratamiento
+    diagnosed: bool = False                           # True si una prueba lo confirmo
+
+    def human_summary(self) -> str:
+        """Frase en lenguaje natural para el jugador humano (modo TRIAGE)."""
+        if self.info_level == InfoLevel.BLIND:
+            return f"{self.condition_name}: {self.symptom}. Triaje ESI {self.esi}."
+        estado = {
+            ClinicalStatus.STABLE: "estable",
+            ClinicalStatus.DETERIORATING: "empeorando",
+            ClinicalStatus.CRITICAL: "critico",
+        }.get(self.clinical_status, "desconocido")
+        riesgo = {
+            PrognosisBand.LOW: "riesgo bajo",
+            PrognosisBand.MODERATE: "riesgo moderado",
+            PrognosisBand.HIGH: "riesgo alto",
+            PrognosisBand.SEVERE: "riesgo muy alto",
+        }.get(self.prognosis_band, "riesgo desconocido")
+        certeza = "confirmado" if self.diagnosed else "estimado"
+        return (f"{self.condition_name} ({self.symptom}), ESI {self.esi}: "
+                f"{estado}, {riesgo} [{certeza}].")
 
 
 @dataclass

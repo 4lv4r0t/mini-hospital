@@ -80,6 +80,65 @@ class TestSmoke(unittest.TestCase):
         p.health = 20.0
         self.assertEqual(p.clinical_status, ClinicalStatus.CRITICAL)
 
+    # --- Fase 2: pronostico, modos de informacion y recurso diagnostico ---
+
+    def test_briefing_full_trae_numeros_blind_no(self):
+        import random
+        from minihospital.models import InfoLevel
+        from minihospital.prognosis import build_briefing
+
+        profile = get_condition("cardiaca")
+        p = Patient.from_condition("E010", profile, random.Random(3))
+
+        full = build_briefing(p, InfoLevel.FULL)
+        self.assertIsNotNone(full.survival_estimate)
+        self.assertIsNotNone(full.treatment_turns_estimate)
+
+        blind = build_briefing(p, InfoLevel.BLIND)
+        self.assertIsNone(blind.survival_estimate)
+        self.assertIsNone(blind.prognosis_band)
+        # En BLIND siempre hay sintoma y ESI.
+        self.assertTrue(blind.symptom)
+
+    def test_diagnostico_reduce_el_margen_de_estimacion(self):
+        import random
+        from minihospital.models import InfoLevel
+        from minihospital.prognosis import build_briefing
+
+        profile = get_condition("sepsis")
+        p = Patient.from_condition("E011", profile, random.Random(4))
+        sin_dx = build_briefing(p, InfoLevel.FULL)
+        p.diagnosed = True
+        con_dx = build_briefing(p, InfoLevel.FULL)
+        self.assertLess(con_dx.estimate_margin, sin_dx.estimate_margin)
+
+    def test_estacion_diagnostica_procesa_y_marca_diagnosticado(self):
+        import random
+        from minihospital.resources import DiagnosticStation
+
+        profile = get_condition("pulmonar")
+        p = Patient.from_condition("E012", profile, random.Random(5))
+        station = DiagnosticStation("lab", capacity_per_turn=1, turns_to_process=1)
+
+        self.assertTrue(station.request(p))
+        self.assertTrue(p.test_pending)
+        # Una segunda peticion no se duplica.
+        self.assertFalse(station.request(p))
+
+        diagnosticados = station.process_turn()
+        self.assertIn(p, diagnosticados)
+        self.assertTrue(p.diagnosed)
+        self.assertFalse(p.test_pending)
+
+    def test_modo_blind_es_mas_dificil_para_la_ia(self):
+        # Con informacion completa la IA no deberia salvar menos que a ciegas.
+        from minihospital.models import InfoLevel
+
+        config = get_scenario("saturado")
+        full = run_simulation(config, make_agent("ia"), info_level=InfoLevel.FULL)
+        blind = run_simulation(config, make_agent("ia"), info_level=InfoLevel.BLIND)
+        self.assertGreaterEqual(full.scoreboard.saved, blind.scoreboard.saved)
+
 
 if __name__ == "__main__":
     unittest.main()
