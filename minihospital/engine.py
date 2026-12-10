@@ -98,6 +98,7 @@ class Simulation:
         self._last_effects = TurnEffects()
         self._current_turn = 0  # 0 = aun no empezado
         self._finalized: SimulationResult | None = None
+        self._pending = None
 
     @property
     def is_done(self) -> bool:
@@ -114,10 +115,52 @@ class Simulation:
 
         Lanza RuntimeError si la partida ya termino.
         """
+        state, briefings, free, slots = self.prepare_turn()
+        return self.finish_turn(self.agent.decide(state, briefings, free, slots))
+
+    def prepare_turn(self):
+        """Prepara llegadas y diagnosticos antes de solicitar una decision."""
+        if self._pending is not None:
+            return self._pending
         if self.is_done:
             raise RuntimeError("La simulacion ya termino; no quedan turnos.")
-        self._current_turn += 1
-        return self._step(self._current_turn)
+        turn = self._current_turn + 1
+        effects = effects_for_turn(self.config.events, turn)
+        self._last_effects = effects
+        self._station.out_of_service = effects.diagnostics_down
+        self._patients.extend(self._generator.arrivals_for_turn(turn, effects.arrival_multiplier))
+        if effects.inject_criticals:
+            self._patients.extend(self._generator.inject_criticals(
+                turn, effects.inject_criticals, effects.inject_condition))
+        self._station.process_turn()
+        state = self._build_state(turn)
+        self._pending = (state, self._build_briefings(state), state.free_beds, self._free_test_slots())
+        return self._pending
+
+    def finish_turn(self, decision: Decision) -> TurnSnapshot:
+        """Aplica una decision al turno preparado y registra su resultado."""
+        if self._pending is None:
+            raise RuntimeError("Primero hay que preparar el turno.")
+        state, briefings, free, slots = self._pending
+        waiting = {p.id: p for p in state.waiting}
+        for selected, limit in ((decision.admit, free), (decision.order_tests, slots)):
+            if len(selected) > limit or len({p.id for p in selected}) != len(selected):
+                raise ValueError("La decision excede la capacidad o repite pacientes.")
+            if any(waiting.get(p.id) is not p for p in selected):
+                raise ValueError("La decision contiene pacientes que no estan esperando.")
+        turn = state.turn
+        self._order_tests(decision.order_tests)
+        self._admit(decision.admit, turn)
+        self._progress(turn)
+        self._tracker.record_turn(self._build_state(turn), diagnostic_utilization=self._station.utilization)
+        self._current_turn = turn
+        self._pending = None
+        if self.verbose:
+            self._log_turn(turn)
+        return TurnSnapshot(turn, self._build_state(turn), briefings,
+                            [p.id for p in decision.admit],
+                            [p.id for p in decision.order_tests],
+                            self._last_effects.active_labels)
 
     def run(self) -> SimulationResult:
         """Ejecuta todos los turnos y devuelve el resultado."""
@@ -127,67 +170,18 @@ class Simulation:
 
     def result(self) -> SimulationResult:
         """Resultado final (marcador + pacientes). Se puede llamar al terminar."""
-        if self._finalized is None:
+        if self._finalized is None or not self.is_done:
             board = self._tracker.finalize(self._patients)
-            self._finalized = SimulationResult(
+            result = SimulationResult(
                 scenario=self.config.name,
                 agent_name=self.agent.name,
                 scoreboard=board,
                 patients=self._patients,
             )
+            if self.is_done:
+                self._finalized = result
+            return result
         return self._finalized
-
-    def _step(self, turn: int) -> TurnSnapshot:
-        # 0. Eventos adversariales activos en este turno.
-        effects = effects_for_turn(self.config.events, turn)
-        self._last_effects = effects
-        self._station.out_of_service = effects.diagnostics_down
-
-        # 1. Llegadas (con posible pico) y oleada de criticos inyectada.
-        self._patients.extend(
-            self._generator.arrivals_for_turn(turn, effects.arrival_multiplier)
-        )
-        if effects.inject_criticals:
-            self._patients.extend(
-                self._generator.inject_criticals(
-                    turn, effects.inject_criticals, effects.inject_condition
-                )
-            )
-
-        # 2. La estacion diagnostica avanza y confirma pronosticos.
-        self._station.process_turn()
-
-        # 3. El agente decide con el pronostico de cada paciente en espera.
-        state = self._build_state(turn)
-        briefings = self._build_briefings(state)
-        free = state.free_beds
-        test_slots = self._free_test_slots()
-        decision = self.agent.decide(state, briefings, free, test_slots)
-
-        # 4. Se aplican las ordenes: primero pruebas, luego ingresos.
-        self._order_tests(decision.order_tests)
-        self._admit(decision.admit, turn)
-
-        # 5. Tratamientos y deterioro.
-        self._progress(turn)
-
-        # 6. El marcador registra el turno (con el estado ya actualizado).
-        self._tracker.record_turn(
-            self._build_state(turn),
-            diagnostic_utilization=self._station.utilization,
-        )
-
-        if self.verbose:
-            self._log_turn(turn)
-
-        return TurnSnapshot(
-            turn=turn,
-            state=self._build_state(turn),
-            briefings=briefings,
-            admitted_ids=[p.id for p in decision.admit],
-            tested_ids=[p.id for p in decision.order_tests],
-            event_labels=effects.active_labels,
-        )
 
     def _build_state(self, turn: int) -> HospitalState:
         return HospitalState(

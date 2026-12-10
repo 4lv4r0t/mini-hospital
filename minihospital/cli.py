@@ -13,6 +13,7 @@ Uso:
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 
 from .arena import format_comparison, run_tournament, winner
 from .engine import run_simulation
@@ -32,6 +33,8 @@ def _cmd_play(args: argparse.Namespace) -> int:
     from .agents import make_agent
 
     config = get_scenario(args.scenario)
+    if args.seed is not None:
+        config = replace(config, seed=args.seed)
     agent = make_agent(args.agent)
     info_level = _parse_mode(args.mode)
     modo = (info_level or agent.info_level).value
@@ -46,6 +49,8 @@ def _cmd_play(args: argparse.Namespace) -> int:
 
 def _cmd_tournament(args: argparse.Namespace) -> int:
     config = get_scenario(args.scenario)
+    if args.seed is not None:
+        config = replace(config, seed=args.seed)
     info_level = _parse_mode(args.mode)
     nota = f" | modo info '{info_level.value}'" if info_level else ""
     print(f"Torneo en escenario '{config.name}' (misma semilla para todos){nota}\n")
@@ -91,12 +96,20 @@ def _cmd_record(args: argparse.Namespace) -> int:
     from .replay import record_game
 
     config = get_scenario(args.scenario)
+    if args.seed is not None:
+        config = replace(config, seed=args.seed)
     agent = make_agent(args.agent)
     info_level = _parse_mode(args.mode)
     path = record_game(config, agent, info_level=info_level)
     print(f"Partida grabada en: {path}")
     print("El archivo JSON contiene cada turno (estado, pronosticos, decision, "
           "eventos) y el marcador final, listo para un front.")
+    return 0
+
+
+def _cmd_web(args: argparse.Namespace) -> int:
+    from .web_server import main as web_main
+    web_main(["--port", str(args.port)])
     return 0
 
 
@@ -113,6 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_play.add_argument("--mode", choices=["full", "triage", "blind"], default=None,
                         help="Nivel de informacion. Por defecto: el del agente "
                              "(ia=full, regla/humano=triage).")
+    p_play.add_argument("--seed", type=int, default=None, help="Semilla reproducible.")
     p_play.add_argument("--verbose", action="store_true", help="Muestra cada turno.")
     p_play.set_defaults(func=_cmd_play)
 
@@ -122,6 +136,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Lista de agentes a enfrentar.")
     p_tour.add_argument("--mode", choices=["full", "triage", "blind"], default=None,
                         help="Fuerza el nivel de informacion para todos los agentes.")
+    p_tour.add_argument("--seed", type=int, default=None, help="Semilla reproducible.")
     p_tour.add_argument("--verbose", action="store_true", help="Muestra cada turno.")
     p_tour.set_defaults(func=_cmd_tournament)
 
@@ -136,7 +151,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--agent", default="ia", help="Agente: ia, regla o humano.")
     p_rec.add_argument("--mode", choices=["full", "triage", "blind"], default=None,
                        help="Nivel de informacion (por defecto: el del agente).")
+    p_rec.add_argument("--seed", type=int, default=None, help="Semilla reproducible.")
     p_rec.set_defaults(func=_cmd_record)
+
+    p_web = sub.add_parser("web", help="Abre el servidor web local 2D.")
+    p_web.add_argument("--port", type=int, default=8000)
+    p_web.set_defaults(func=_cmd_web)
 
     return parser
 
