@@ -216,6 +216,72 @@ class TestSmoke(unittest.TestCase):
             result = run_simulation(config, make_agent("ia"))
             self.assertGreater(result.scoreboard.total_patients, 0)
 
+    # --- Fase 5: API step(), serializacion y grabacion ---
+
+    def test_step_avanza_un_turno_y_termina(self):
+        from minihospital.engine import Simulation
+
+        config = get_scenario("base")
+        sim = Simulation(config, make_agent("ia"))
+        self.assertFalse(sim.is_done)
+        snap = sim.step()
+        self.assertEqual(snap.turn, 1)
+        self.assertEqual(sim.current_turn, 1)
+        # Agotar la partida turno a turno.
+        while not sim.is_done:
+            sim.step()
+        self.assertEqual(sim.current_turn, config.total_turns)
+        with self.assertRaises(RuntimeError):
+            sim.step()
+
+    def test_run_y_step_dan_el_mismo_resultado(self):
+        from minihospital.engine import Simulation
+
+        config = get_scenario("saturado")
+        por_run = run_simulation(config, make_agent("ia")).scoreboard
+
+        sim = Simulation(config, make_agent("ia"))
+        while not sim.is_done:
+            sim.step()
+        por_step = sim.result().scoreboard
+        self.assertEqual(por_run.saved, por_step.saved)
+        self.assertEqual(por_run.composite_score, por_step.composite_score)
+
+    def test_snapshot_y_modelos_serializan_a_json(self):
+        import json
+        from minihospital.engine import Simulation
+
+        config = get_scenario("base")
+        sim = Simulation(config, make_agent("ia"))
+        snap = sim.step()
+        d = snap.to_dict()
+        # El snapshot debe serializar a JSON sin errores.
+        texto = json.dumps(d)
+        self.assertIsInstance(texto, str)
+        self.assertIn("state", d)
+        self.assertIsInstance(d["state"]["patients"], list)
+        # El marcador final tambien serializa.
+        board = sim.result().scoreboard.to_dict()
+        self.assertIn("composite_score", board)
+        self.assertIsInstance(json.dumps(board), str)
+
+    def test_grabacion_crea_json_reproducible(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from minihospital.replay import record_game, load_game
+
+        config = get_scenario("crisis")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = record_game(config, make_agent("ia"), out_dir=tmp)
+            self.assertTrue(Path(path).exists())
+            data = load_game(path)
+            self.assertEqual(len(data["turns"]), config.total_turns)
+            self.assertIn("scoreboard", data)
+            self.assertIn("meta", data)
+            # El JSON cargado es identico al del archivo.
+            self.assertEqual(data, json.loads(Path(path).read_text()))
+
 
 if __name__ == "__main__":
     unittest.main()

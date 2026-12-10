@@ -86,6 +86,20 @@ def _cmd_conditions(_: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_record(args: argparse.Namespace) -> int:
+    from .agents import make_agent
+    from .replay import record_game
+
+    config = get_scenario(args.scenario)
+    agent = make_agent(args.agent)
+    info_level = _parse_mode(args.mode)
+    path = record_game(config, agent, info_level=info_level)
+    print(f"Partida grabada en: {path}")
+    print("El archivo JSON contiene cada turno (estado, pronosticos, decision, "
+          "eventos) y el marcador final, listo para un front.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="minihospital",
@@ -116,6 +130,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_cond = sub.add_parser("conditions", help="Lista los perfiles de enfermedad.")
     p_cond.set_defaults(func=_cmd_conditions)
+
+    p_rec = sub.add_parser("record", help="Graba una partida en runs/ como JSON (para el front).")
+    p_rec.add_argument("--scenario", default="saturado", help="Nombre del escenario.")
+    p_rec.add_argument("--agent", default="ia", help="Agente: ia, regla o humano.")
+    p_rec.add_argument("--mode", choices=["full", "triage", "blind"], default=None,
+                       help="Nivel de informacion (por defecto: el del agente).")
+    p_rec.set_defaults(func=_cmd_record)
 
     return parser
 

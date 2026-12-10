@@ -159,6 +159,35 @@ class Patient:
             return self.deterioration * self.crisis_multiplier
         return self.deterioration
 
+    def to_dict(self) -> dict:
+        """Representacion serializable (JSON) para el front / logs.
+
+        Incluye atributos visibles y derivados. No expone nada que el motor no
+        comparta ya via HospitalState.
+        """
+        vida = self.turns_to_death
+        return {
+            "id": self.id,
+            "esi": self.esi,
+            "condition_key": self.condition_key,
+            "condition_name": self.condition_name,
+            "symptom": self.symptom,
+            "icon": self.icon,
+            "health": round(self.health, 1),
+            "max_health": round(self.max_health, 1),
+            "clinical_status": self.clinical_status.value,
+            "status": self.status.value,
+            "in_crisis": self.in_crisis,
+            "turns_to_death": None if vida == float("inf") else round(vida, 1),
+            "treatment_turns": self.treatment_turns,
+            "turns_treated": self.turns_treated,
+            "turns_waiting": self.turns_waiting,
+            "arrival_turn": self.arrival_turn,
+            "resolved_turn": self.resolved_turn,
+            "diagnosed": self.diagnosed,
+            "test_pending": self.test_pending,
+        }
+
 
 class InfoLevel(str, Enum):
     """Cuanta informacion recibe un decisor sobre cada paciente (modos de juego).
@@ -230,6 +259,29 @@ class PatientBriefing:
         return (f"{self.condition_name} ({self.symptom}), ESI {self.esi}: "
                 f"{estado}, {riesgo} [{certeza}].")
 
+    def to_dict(self) -> dict:
+        """Representacion serializable (JSON) del pronostico para el front."""
+        vida = self.turns_to_death_estimate
+        return {
+            "patient_id": self.patient_id,
+            "esi": self.esi,
+            "condition_name": self.condition_name,
+            "symptom": self.symptom,
+            "info_level": self.info_level.value,
+            "clinical_status": self.clinical_status.value if self.clinical_status else None,
+            "prognosis_band": self.prognosis_band.value if self.prognosis_band else None,
+            "survival_estimate": (
+                None if self.survival_estimate is None else round(self.survival_estimate, 3)
+            ),
+            "turns_to_death_estimate": (
+                None if vida is None or vida == float("inf") else round(vida, 1)
+            ),
+            "estimate_margin": self.estimate_margin,
+            "treatment_turns_estimate": self.treatment_turns_estimate,
+            "diagnosed": self.diagnosed,
+            "summary": self.human_summary(),
+        }
+
 
 @dataclass
 class HospitalState:
@@ -266,6 +318,20 @@ class HospitalState:
         if self.total_beds == 0:
             return 1.0
         return len(self.in_treatment) / self.total_beds
+
+    def to_dict(self) -> dict:
+        """Representacion serializable (JSON) del tablero para el front."""
+        return {
+            "turn": self.turn,
+            "total_turns": self.total_turns,
+            "total_beds": self.total_beds,
+            "total_doctors": self.total_doctors,
+            "free_beds": self.free_beds,
+            "occupancy": round(self.occupancy, 3),
+            "patients": [p.to_dict() for p in self.patients],
+            "waiting_ids": [p.id for p in self.waiting],
+            "in_treatment_ids": [p.id for p in self.in_treatment],
+        }
 
 
 @dataclass
@@ -318,3 +384,20 @@ class Scoreboard:
 
         score = 0.7 * eje_paciente + 0.3 * salud_operativa
         return round(100 * score, 1)
+
+    def to_dict(self) -> dict:
+        """Representacion serializable (JSON) del marcador para el front."""
+        return {
+            "saved": self.saved,
+            "deceased": self.deceased,
+            "total_patients": self.total_patients,
+            "survival_rate": round(self.survival_rate, 3),
+            "avg_wait_to_treatment": round(self.avg_wait_to_treatment, 2),
+            "peak_occupancy": round(self.peak_occupancy, 3),
+            "avg_occupancy": round(self.avg_occupancy, 3),
+            "avg_length_of_stay": round(self.avg_length_of_stay, 2),
+            "throughput": round(self.throughput, 3),
+            "diagnostic_utilization": round(self.diagnostic_utilization, 3),
+            "total_turns": self.total_turns,
+            "composite_score": self.composite_score,
+        }

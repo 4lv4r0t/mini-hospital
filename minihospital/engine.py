@@ -46,6 +46,32 @@ class SimulationResult:
     patients: list[Patient]
 
 
+@dataclass
+class TurnSnapshot:
+    """Foto de un turno, pensada para que un front la consuma y la anime.
+
+    Todo es serializable via `to_dict()`: estado del hospital, pronosticos que
+    vio el agente, decision tomada y eventos adversariales activos.
+    """
+
+    turn: int
+    state: HospitalState
+    briefings: dict[str, PatientBriefing]
+    admitted_ids: list[str]
+    tested_ids: list[str]
+    event_labels: tuple[str, ...]
+
+    def to_dict(self) -> dict:
+        return {
+            "turn": self.turn,
+            "state": self.state.to_dict(),
+            "briefings": {pid: b.to_dict() for pid, b in self.briefings.items()},
+            "admitted_ids": self.admitted_ids,
+            "tested_ids": self.tested_ids,
+            "events": list(self.event_labels),
+        }
+
+
 class Simulation:
     """Una partida de MiniHospital para un escenario y un agente dados."""
 
@@ -70,21 +96,48 @@ class Simulation:
             turns_to_process=config.diagnostic_turns,
         )
         self._last_effects = TurnEffects()
+        self._current_turn = 0  # 0 = aun no empezado
+        self._finalized: SimulationResult | None = None
+
+    @property
+    def is_done(self) -> bool:
+        """True si ya se ejecutaron todos los turnos."""
+        return self._current_turn >= self.config.total_turns
+
+    @property
+    def current_turn(self) -> int:
+        """Ultimo turno ejecutado (0 si no ha empezado)."""
+        return self._current_turn
+
+    def step(self) -> TurnSnapshot:
+        """Avanza UN turno y devuelve su snapshot. API para conducir desde un front.
+
+        Lanza RuntimeError si la partida ya termino.
+        """
+        if self.is_done:
+            raise RuntimeError("La simulacion ya termino; no quedan turnos.")
+        self._current_turn += 1
+        return self._step(self._current_turn)
 
     def run(self) -> SimulationResult:
         """Ejecuta todos los turnos y devuelve el resultado."""
-        for turn in range(1, self.config.total_turns + 1):
-            self._step(turn)
+        while not self.is_done:
+            self.step()
+        return self.result()
 
-        board = self._tracker.finalize(self._patients)
-        return SimulationResult(
-            scenario=self.config.name,
-            agent_name=self.agent.name,
-            scoreboard=board,
-            patients=self._patients,
-        )
+    def result(self) -> SimulationResult:
+        """Resultado final (marcador + pacientes). Se puede llamar al terminar."""
+        if self._finalized is None:
+            board = self._tracker.finalize(self._patients)
+            self._finalized = SimulationResult(
+                scenario=self.config.name,
+                agent_name=self.agent.name,
+                scoreboard=board,
+                patients=self._patients,
+            )
+        return self._finalized
 
-    def _step(self, turn: int) -> None:
+    def _step(self, turn: int) -> TurnSnapshot:
         # 0. Eventos adversariales activos en este turno.
         effects = effects_for_turn(self.config.events, turn)
         self._last_effects = effects
@@ -126,6 +179,15 @@ class Simulation:
 
         if self.verbose:
             self._log_turn(turn)
+
+        return TurnSnapshot(
+            turn=turn,
+            state=self._build_state(turn),
+            briefings=briefings,
+            admitted_ids=[p.id for p in decision.admit],
+            tested_ids=[p.id for p in decision.order_tests],
+            event_labels=effects.active_labels,
+        )
 
     def _build_state(self, turn: int) -> HospitalState:
         return HospitalState(
