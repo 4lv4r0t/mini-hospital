@@ -1,0 +1,17 @@
+[project]
+name = "minihospital"
+version = "0.1.0"
+description = "Juego de urgencias por turnos donde una IA decide a quien atender con recursos limitados."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+minihospital = "minihospital.cli:main"
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["minihospital"]

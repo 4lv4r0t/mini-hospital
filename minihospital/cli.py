@@ -1,0 +1,89 @@
+"""Interfaz de linea de comandos de MiniHospital.
+
+Parte del ROL B (compañero). Es el punto de entrada para jugar desde la
+terminal. Cuando exista un front bonito, consumira estas mismas funciones y
+modelos; esta CLI queda como modo de referencia / depuracion.
+
+Uso:
+  python -m minihospital.cli play --scenario base --agent ia
+  python -m minihospital.cli play --scenario saturado --agent humano
+  python -m minihospital.cli tournament --scenario saturado --agents ia regla
+"""
+
+from __future__ import annotations
+
+import argparse
+
+from .arena import format_comparison, run_tournament, winner
+from .engine import run_simulation
+from .scenarios import SCENARIOS, get_scenario
+from .scoring import format_scoreboard
+
+
+def _cmd_play(args: argparse.Namespace) -> int:
+    from .agents import make_agent
+
+    config = get_scenario(args.scenario)
+    agent = make_agent(args.agent)
+    print(f"Escenario '{config.name}' | agente '{agent.name}' | "
+          f"camas {config.total_beds} | medicos {config.total_doctors} | "
+          f"turnos {config.total_turns}")
+    result = run_simulation(config, agent, verbose=args.verbose)
+    print()
+    print(format_scoreboard(result.scoreboard, title=f"MARCADOR ({agent.name})"))
+    return 0
+
+
+def _cmd_tournament(args: argparse.Namespace) -> int:
+    config = get_scenario(args.scenario)
+    print(f"Torneo en escenario '{config.name}' (misma semilla para todos)\n")
+    resultados = run_tournament(config, args.agents, verbose=args.verbose)
+    print(format_comparison(resultados))
+    ganador = winner(resultados)
+    print(f"\nGanador: '{ganador.agent_name}' "
+          f"({ganador.scoreboard.saved} salvados).")
+    return 0
+
+
+def _cmd_scenarios(_: argparse.Namespace) -> int:
+    print("Escenarios disponibles:")
+    for name, cfg in SCENARIOS.items():
+        print(f"  {name:<10} camas {cfg.total_beds} | medicos {cfg.total_doctors} | "
+              f"llegadas/turno {cfg.arrivals_per_turn} | turnos {cfg.total_turns}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="minihospital",
+        description="MiniHospital: urgencias por turnos donde una IA decide a quien atender.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_play = sub.add_parser("play", help="Juega una partida con un solo agente.")
+    p_play.add_argument("--scenario", default="base", help="Nombre del escenario.")
+    p_play.add_argument("--agent", default="ia", help="Agente: ia, regla o humano.")
+    p_play.add_argument("--verbose", action="store_true", help="Muestra cada turno.")
+    p_play.set_defaults(func=_cmd_play)
+
+    p_tour = sub.add_parser("tournament", help="Enfrenta varios agentes.")
+    p_tour.add_argument("--scenario", default="saturado", help="Nombre del escenario.")
+    p_tour.add_argument("--agents", nargs="+", default=["ia", "regla"],
+                        help="Lista de agentes a enfrentar.")
+    p_tour.add_argument("--verbose", action="store_true", help="Muestra cada turno.")
+    p_tour.set_defaults(func=_cmd_tournament)
+
+    p_sc = sub.add_parser("scenarios", help="Lista los escenarios disponibles.")
+    p_sc.set_defaults(func=_cmd_scenarios)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
