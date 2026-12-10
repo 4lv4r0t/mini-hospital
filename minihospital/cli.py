@@ -67,6 +67,10 @@ def _cmd_scenarios(_: argparse.Namespace) -> int:
         print(f"  {name:<10} camas {cfg.total_beds} | medicos {cfg.total_doctors} | "
               f"llegadas/turno {cfg.arrivals_per_turn} | turnos {cfg.total_turns}")
         print(f"             enfermedades: {mezcla}")
+        for ev in cfg.events:
+            fin = ev.end_turn if ev.end_turn else ev.start_turn
+            rango = f"t{ev.start_turn}" if fin == ev.start_turn else f"t{ev.start_turn}-{fin}"
+            print(f"             [!] {ev.label or ev.type.value} ({rango})")
     return 0
 
 

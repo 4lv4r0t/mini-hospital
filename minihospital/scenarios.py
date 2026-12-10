@@ -15,9 +15,10 @@ Idea para ampliar: cargar escenarios desde un archivo JSON para tener
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from .conditions import CONDITIONS, ConditionProfile
+from .adversarial import AdversarialEvent, EventType
+from .conditions import CONDITIONS, ConditionProfile, get_condition
 from .models import Patient
 
 
@@ -38,6 +39,8 @@ class ScenarioConfig:
     # Mezcla de enfermedades: clave de perfil -> peso relativo de aparicion.
     # Si es None, se usa una mezcla uniforme de todos los perfiles.
     condition_weights: dict[str, float] | None = None
+    # --- Eventos adversariales (Fase 4) ---
+    events: list[AdversarialEvent] = field(default_factory=list)
 
 
 class PatientGenerator:
@@ -62,10 +65,36 @@ class PatientGenerator:
         profiles = [CONDITIONS[k] for k in claves]
         return profiles, pesos
 
-    def arrivals_for_turn(self, turn: int) -> list[Patient]:
-        """Devuelve los pacientes que llegan en un turno dado."""
-        n = self._poisson(self.config.arrivals_per_turn)
+    def arrivals_for_turn(self, turn: int, arrival_multiplier: float = 1.0) -> list[Patient]:
+        """Devuelve los pacientes que llegan en un turno dado.
+
+        `arrival_multiplier` escala la tasa de llegadas (eventos SURGE).
+        """
+        lam = self.config.arrivals_per_turn * max(0.0, arrival_multiplier)
+        n = self._poisson(lam)
         return [self._make_patient(turn) for _ in range(n)]
+
+    def inject_criticals(self, turn: int, count: int, condition_key: str) -> list[Patient]:
+        """Crea `count` pacientes criticos de una enfermedad (oleada adversarial).
+
+        El paciente nace con la salud en el extremo bajo de su perfil para que
+        llegue ya critico, modelando una oleada de heridos graves.
+        """
+        profile = get_condition(condition_key)
+        pacientes: list[Patient] = []
+        for _ in range(count):
+            self._counter += 1
+            p = Patient.from_condition(
+                patient_id=f"E{self._counter:03d}",
+                profile=profile,
+                rng=self._rng,
+                arrival_turn=turn,
+            )
+            # Forzar estado critico: salud en el minimo del perfil.
+            p.health = float(profile.health_range[0])
+            p.max_health = p.health
+            pacientes.append(p)
+        return pacientes
 
     def _make_patient(self, turn: int) -> Patient:
         profile = self._rng.choices(self._profiles, weights=self._weights, k=1)[0]
@@ -108,6 +137,40 @@ SCENARIOS: dict[str, ScenarioConfig] = {
         total_doctors=2,
         # Oleada con muchos criticos: cardiacas, traumas y sepsis.
         condition_weights={"cardiaca": 2, "trauma": 2, "sepsis": 2, "pulmonar": 1, "leve": 1},
+    ),
+    # --- Escenarios adversariales (Fase 4) ---
+    "crisis": ScenarioConfig(
+        name="crisis",
+        arrivals_per_turn=1.2,
+        total_beds=5,
+        total_doctors=2,
+        condition_weights={"cardiaca": 2, "trauma": 1, "sepsis": 2, "pulmonar": 2, "leve": 3},
+        events=[
+            # Pico de llegadas x3 en los turnos 10-16.
+            AdversarialEvent(
+                type=EventType.SURGE, start_turn=10, end_turn=16,
+                magnitude=3.0, label="pico de llegadas",
+            ),
+            # Accidente con 5 traumas criticos de golpe en el turno 12.
+            AdversarialEvent(
+                type=EventType.MASS_CASUALTY, start_turn=12,
+                magnitude=5, condition_key="trauma", label="multiples traumas",
+            ),
+        ],
+    ),
+    "apagon": ScenarioConfig(
+        name="apagon",
+        arrivals_per_turn=1.8,
+        total_beds=5,
+        total_doctors=2,
+        condition_weights={"cardiaca": 2, "sepsis": 2, "pulmonar": 2, "leve": 2},
+        events=[
+            # Caida del sistema diagnostico (EHR/TAC) en los turnos 8-18.
+            AdversarialEvent(
+                type=EventType.RESOURCE_FAILURE, start_turn=8, end_turn=18,
+                label="diagnostico caido",
+            ),
+        ],
     ),
 }
 

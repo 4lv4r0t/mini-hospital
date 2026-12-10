@@ -169,6 +169,53 @@ class TestSmoke(unittest.TestCase):
         )
         self.assertGreater(bueno.composite_score, malo.composite_score)
 
+    # --- Fase 4: eventos adversariales ---
+
+    def test_eventos_adversariales_activos_por_turno(self):
+        from minihospital.adversarial import (
+            AdversarialEvent, EventType, effects_for_turn,
+        )
+
+        eventos = [
+            AdversarialEvent(EventType.SURGE, start_turn=5, end_turn=8, magnitude=3.0),
+            AdversarialEvent(EventType.MASS_CASUALTY, start_turn=6, magnitude=4,
+                             condition_key="trauma"),
+            AdversarialEvent(EventType.RESOURCE_FAILURE, start_turn=5, end_turn=10),
+        ]
+        # Turno 4: nada activo.
+        self.assertEqual(effects_for_turn(eventos, 4).arrival_multiplier, 1.0)
+        # Turno 6: surge activo, mass casualty inyecta, diagnostico caido.
+        eff = effects_for_turn(eventos, 6)
+        self.assertEqual(eff.arrival_multiplier, 3.0)
+        self.assertEqual(eff.inject_criticals, 4)
+        self.assertTrue(eff.diagnostics_down)
+        # Turno 7: mass casualty ya no inyecta (fue instantaneo en t6).
+        self.assertEqual(effects_for_turn(eventos, 7).inject_criticals, 0)
+
+    def test_apagon_diagnostico_no_procesa_pruebas(self):
+        import random
+        from minihospital.conditions import get_condition
+        from minihospital.resources import DiagnosticStation
+
+        station = DiagnosticStation("lab", capacity_per_turn=2, turns_to_process=1)
+        p = Patient.from_condition("E020", get_condition("sepsis"), random.Random(7))
+        station.request(p)
+        station.out_of_service = True
+        self.assertEqual(station.effective_capacity, 0)
+        self.assertEqual(station.process_turn(), [])  # no diagnostica nada
+        self.assertFalse(p.diagnosed)
+        # Al recuperar el servicio, procesa normalmente.
+        station.out_of_service = False
+        self.assertIn(p, station.process_turn())
+        self.assertTrue(p.diagnosed)
+
+    def test_escenarios_adversariales_corren(self):
+        for nombre in ("crisis", "apagon"):
+            config = get_scenario(nombre)
+            self.assertTrue(config.events)
+            result = run_simulation(config, make_agent("ia"))
+            self.assertGreater(result.scoreboard.total_patients, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

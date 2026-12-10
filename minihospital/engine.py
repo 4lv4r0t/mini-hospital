@@ -21,6 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .agents import Agent, Decision
+from .adversarial import TurnEffects, effects_for_turn
 from .models import (
     HospitalState,
     InfoLevel,
@@ -68,6 +69,7 @@ class Simulation:
             capacity_per_turn=config.diagnostic_capacity,
             turns_to_process=config.diagnostic_turns,
         )
+        self._last_effects = TurnEffects()
 
     def run(self) -> SimulationResult:
         """Ejecuta todos los turnos y devuelve el resultado."""
@@ -83,8 +85,21 @@ class Simulation:
         )
 
     def _step(self, turn: int) -> None:
-        # 1. Llegadas.
-        self._patients.extend(self._generator.arrivals_for_turn(turn))
+        # 0. Eventos adversariales activos en este turno.
+        effects = effects_for_turn(self.config.events, turn)
+        self._last_effects = effects
+        self._station.out_of_service = effects.diagnostics_down
+
+        # 1. Llegadas (con posible pico) y oleada de criticos inyectada.
+        self._patients.extend(
+            self._generator.arrivals_for_turn(turn, effects.arrival_multiplier)
+        )
+        if effects.inject_criticals:
+            self._patients.extend(
+                self._generator.inject_criticals(
+                    turn, effects.inject_criticals, effects.inject_condition
+                )
+            )
 
         # 2. La estacion diagnostica avanza y confirma pronosticos.
         self._station.process_turn()
@@ -131,10 +146,10 @@ class Simulation:
     def _free_test_slots(self) -> int:
         """Pruebas que todavia se pueden encolar este turno sin saturar la cola.
 
-        Limita las ordenes nuevas a la capacidad de la estacion para que pedir
-        pruebas tenga un coste real (cola) y no sea gratis.
+        Limita las ordenes nuevas a la capacidad EFECTIVA de la estacion (0 si
+        esta caida) para que pedir pruebas tenga un coste real y no sea gratis.
         """
-        return max(0, self._station.capacity_per_turn - self._station.queue_length)
+        return max(0, self._station.effective_capacity - self._station.queue_length)
 
     def _order_tests(self, pacientes: list[Patient]) -> None:
         """Encola pruebas diagnosticas para los pacientes indicados."""
@@ -197,11 +212,14 @@ class Simulation:
         criticos = sum(
             1 for p in state.waiting if p.clinical_status.value == "critical"
         )
+        alerta = ""
+        if self._last_effects.active_labels:
+            alerta = "  << " + ", ".join(self._last_effects.active_labels)
         print(
             f"T{turn:02d} | espera {len(state.waiting):2d} "
             f"(criticos {criticos}) | "
             f"camas {len(state.in_treatment)}/{state.total_beds} | "
-            f"sat {state.occupancy:.0%}"
+            f"sat {state.occupancy:.0%}{alerta}"
         )
 
 
