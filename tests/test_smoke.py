@@ -8,8 +8,9 @@ import unittest
 
 from minihospital.agents import make_agent
 from minihospital.arena import run_tournament
+from minihospital.conditions import CONDITIONS, get_condition
 from minihospital.engine import run_simulation
-from minihospital.models import PatientStatus
+from minihospital.models import ClinicalStatus, Patient, PatientStatus
 from minihospital.scenarios import get_scenario
 
 
@@ -48,6 +49,36 @@ class TestSmoke(unittest.TestCase):
         for p in result.patients:
             if p.status in (PatientStatus.DISCHARGED, PatientStatus.DECEASED):
                 self.assertFalse(p.is_active)
+
+    def test_pacientes_tienen_perfil_de_enfermedad(self):
+        # Cada paciente generado debe tener un perfil valido del catalogo.
+        config = get_scenario("saturado")
+        result = run_simulation(config, make_agent("ia"))
+        self.assertTrue(result.patients)
+        for p in result.patients:
+            self.assertIn(p.condition_key, CONDITIONS)
+            self.assertTrue(p.symptom)
+
+    def test_ventana_de_oro_dispara_crisis_y_acelera_deterioro(self):
+        import random
+
+        profile = get_condition("cardiaca")
+        p = Patient.from_condition("E001", profile, random.Random(1), arrival_turn=0)
+        base = p.effective_deterioration
+        # Agota la ventana de oro manualmente.
+        p.in_crisis = True
+        self.assertGreater(p.effective_deterioration, base)
+        self.assertEqual(p.clinical_status, ClinicalStatus.CRITICAL)
+
+    def test_estado_clinico_refleja_salud(self):
+        import random
+
+        profile = get_condition("leve")
+        p = Patient.from_condition("E002", profile, random.Random(2))
+        p.health = 90.0
+        self.assertEqual(p.clinical_status, ClinicalStatus.STABLE)
+        p.health = 20.0
+        self.assertEqual(p.clinical_status, ClinicalStatus.CRITICAL)
 
 
 if __name__ == "__main__":

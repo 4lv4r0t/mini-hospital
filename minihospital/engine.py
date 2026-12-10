@@ -24,8 +24,6 @@ from .models import HospitalState, Patient, PatientStatus, Scoreboard
 from .scenarios import PatientGenerator, ScenarioConfig
 from .scoring import ScoreTracker
 
-MAX_HEALTH = 100.0
-
 
 @dataclass
 class SimulationResult:
@@ -108,33 +106,46 @@ class Simulation:
             libres -= 1
 
     def _progress(self, turn: int) -> None:
-        # Deterioro de los que siguen esperando.
+        # --- Pacientes en espera: cuentan tiempo, se descompensan y se deterioran.
         for p in self._patients:
-            if p.status == PatientStatus.WAITING:
-                p.health -= p.deterioration
-                if p.health <= 0:
-                    p.health = 0.0
-                    p.status = PatientStatus.DECEASED
-                    p.resolved_turn = turn
+            if p.status != PatientStatus.WAITING:
+                continue
+            p.turns_waiting += 1
+            # Ventana de oro: superada, el cuadro entra en crisis (deterioro x mult.).
+            if not p.in_crisis and p.turns_waiting > p.golden_window:
+                p.in_crisis = True
+            p.health -= p.effective_deterioration
+            if p.health <= 0:
+                p.health = 0.0
+                p.status = PatientStatus.DECEASED
+                p.resolved_turn = turn
 
-        # Tratamiento: cada medico puede avanzar un paciente por turno.
-        # Priorizamos a los mas graves (ESI mas bajo) para no desperdiciar medicos.
+        # --- Tratamiento: cada medico avanza un paciente por turno.
+        # Priorizamos a los mas graves (ESI, y dentro de ESI al mas critico).
         en_tratamiento = sorted(
             (p for p in self._patients if p.status == PatientStatus.IN_TREATMENT),
-            key=lambda p: (p.esi, p.treatment_start_turn or 0),
+            key=lambda p: (p.esi, -p.in_crisis, p.treatment_start_turn or 0),
         )
         for p in en_tratamiento[: self.config.total_doctors]:
             p.turns_treated += 1
-            # Tratar estabiliza: recupera algo de salud mientras dura.
-            p.health = min(MAX_HEALTH, p.health + p.deterioration)
+            # Tratar estabiliza: el tratamiento frena la crisis y recupera salud
+            # de forma gradual (no instantanea), hasta el techo de salud inicial.
+            if p.in_crisis:
+                p.in_crisis = False  # el tratamiento estabiliza al paciente
+            recuperacion = p.deterioration + 0.25 * p.max_health
+            p.health = min(p.max_health, p.health + recuperacion)
             if p.turns_treated >= p.treatment_turns:
                 p.status = PatientStatus.DISCHARGED
                 p.resolved_turn = turn
 
     def _log_turn(self, turn: int) -> None:
         state = self._build_state(turn)
+        criticos = sum(
+            1 for p in state.waiting if p.clinical_status.value == "critical"
+        )
         print(
-            f"T{turn:02d} | espera {len(state.waiting):2d} | "
+            f"T{turn:02d} | espera {len(state.waiting):2d} "
+            f"(criticos {criticos}) | "
             f"camas {len(state.in_treatment)}/{state.total_beds} | "
             f"sat {state.occupancy:.0%}"
         )

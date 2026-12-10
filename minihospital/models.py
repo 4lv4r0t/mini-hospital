@@ -14,6 +14,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .conditions import ConditionProfile
 
 
 class PatientStatus(str, Enum):
@@ -23,6 +27,23 @@ class PatientStatus(str, Enum):
     IN_TREATMENT = "treatment"  # ocupando una cama y siendo tratado
     DISCHARGED = "discharged"   # tratado con exito y dado de alta (salvado)
     DECEASED = "deceased"       # fallecio antes de completar el tratamiento
+
+
+class ClinicalStatus(str, Enum):
+    """Estado clinico VISIBLE del paciente, pensado para humanos (gamificacion).
+
+    Resume la salud en categorias legibles para que un jugador decida de un
+    vistazo, sin leer numeros. Se deriva de la salud y la ventana de oro.
+    """
+
+    STABLE = "stable"            # salud alta, sin prisa
+    DETERIORATING = "deteriorating"  # bajando, conviene atender pronto
+    CRITICAL = "critical"        # salud baja o ventana de oro agotada: urgente
+
+
+# Umbrales de salud (sobre 100) que separan estable / deteriorando / critico.
+CRITICAL_HEALTH = 30.0
+STABLE_HEALTH = 65.0
 
 
 # Emergency Severity Index (ESI): 1 = mas critico, 5 = menos urgente.
@@ -36,15 +57,22 @@ class Patient:
 
     Atributos clinicos:
         esi: nivel de triaje (1 critico .. 5 leve).
-        health: salud actual en [0, 100]. Llega a 0 -> fallece.
+        health: salud actual en [0, max_health]. Llega a 0 -> fallece.
         deterioration: cuanta salud pierde por turno mientras NO esta en tratamiento.
         treatment_turns: turnos de tratamiento necesarios para dar el alta.
+        condition_key: clave del perfil de enfermedad (ver conditions.py).
+        condition_name / symptom / icon: datos legibles para la UI.
+        max_health: salud de partida, techo al recuperarse con tratamiento.
+        golden_window: turnos de margen antes de descompensarse.
+        crisis_multiplier: cuanto se acelera el deterioro tras agotar la ventana.
 
     Atributos de seguimiento (los rellena el motor):
         id: identificador unico y legible.
         arrival_turn: turno en el que llego a urgencias.
-        status: estado actual (ver PatientStatus).
+        status: estado administrativo (ver PatientStatus).
         turns_treated: turnos de tratamiento ya acumulados.
+        turns_waiting: turnos que lleva esperando sin tratamiento.
+        in_crisis: True si ya supero la ventana de oro (deterioro acelerado).
         treatment_start_turn: turno en que empezo a ser atendido (None si aun no).
         resolved_turn: turno en que fue dado de alta o fallecio (None si sigue activo).
     """
@@ -54,11 +82,42 @@ class Patient:
     health: float
     deterioration: float
     treatment_turns: int
+    condition_key: str = "leve"
+    condition_name: str = "Leve"
+    symptom: str = ""
+    icon: str = ""
+    max_health: float = 100.0
+    golden_window: int = 8
+    crisis_multiplier: float = 1.2
     arrival_turn: int = 0
     status: PatientStatus = PatientStatus.WAITING
     turns_treated: int = 0
+    turns_waiting: int = 0
+    in_crisis: bool = False
     treatment_start_turn: int | None = None
     resolved_turn: int | None = None
+
+    @classmethod
+    def from_condition(
+        cls, patient_id: str, profile: "ConditionProfile", rng, arrival_turn: int = 0
+    ) -> "Patient":
+        """Crea un paciente a partir de un perfil de enfermedad."""
+        health = profile.roll_health(rng)
+        return cls(
+            id=patient_id,
+            esi=profile.esi,
+            health=health,
+            deterioration=profile.roll_deterioration(rng),
+            treatment_turns=profile.roll_treatment_turns(rng),
+            condition_key=profile.key,
+            condition_name=profile.name,
+            symptom=profile.symptom,
+            icon=profile.icon,
+            max_health=health,
+            golden_window=profile.golden_window,
+            crisis_multiplier=profile.crisis_multiplier,
+            arrival_turn=arrival_turn,
+        )
 
     @property
     def is_active(self) -> bool:
@@ -71,6 +130,29 @@ class Patient:
         if self.treatment_start_turn is None:
             return None
         return self.treatment_start_turn - self.arrival_turn
+
+    @property
+    def clinical_status(self) -> ClinicalStatus:
+        """Estado clinico visible, derivado de la salud y la ventana de oro."""
+        if self.health <= CRITICAL_HEALTH or self.in_crisis:
+            return ClinicalStatus.CRITICAL
+        if self.health >= STABLE_HEALTH:
+            return ClinicalStatus.STABLE
+        return ClinicalStatus.DETERIORATING
+
+    @property
+    def turns_to_death(self) -> float:
+        """Estimacion de turnos de vida restantes sin tratamiento."""
+        if self.deterioration <= 0:
+            return float("inf")
+        return self.health / self.effective_deterioration
+
+    @property
+    def effective_deterioration(self) -> float:
+        """Deterioro real por turno, acelerado si agoto la ventana de oro."""
+        if self.in_crisis:
+            return self.deterioration * self.crisis_multiplier
+        return self.deterioration
 
 
 @dataclass

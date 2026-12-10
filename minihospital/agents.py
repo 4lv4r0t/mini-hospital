@@ -20,6 +20,13 @@ from abc import ABC, abstractmethod
 
 from .models import HospitalState, Patient
 
+# Etiquetas legibles del estado clinico, para la vista del jugador humano.
+_ESTADO_LEGIBLE = {
+    "stable": "ESTABLE",
+    "deteriorating": "DETERIORANDO",
+    "critical": "CRITICO",
+}
+
 
 class Agent(ABC):
     """Interfaz comun de todos los agentes de decision."""
@@ -88,17 +95,15 @@ class AIAgent(Agent):
 
     def _score(self, patient: Patient, saturacion: float) -> float:
         # Turnos de vida restantes si no se le atiende (menos = mas urgente).
-        if patient.deterioration <= 0:
-            turnos_de_vida = float("inf")
-        else:
-            turnos_de_vida = patient.health / patient.deterioration
+        # Usa el deterioro EFECTIVO: si ya esta en crisis, cuenta acelerado.
+        turnos_de_vida = patient.turns_to_death
 
         # Urgencia: alta cuando quedan pocos turnos de vida.
         urgencia = 1.0 / (1.0 + turnos_de_vida)
 
-        # Rescatabilidad: ¿sobrevivira el tratamiento completo?
-        # Si el deterioro lo mata antes de terminar, casi no vale la pena.
-        salud_al_terminar = patient.health - patient.deterioration  # 1er turno en cama
+        # Rescatabilidad: ¿sobrevivira hasta el proximo turno de tratamiento?
+        # Si el deterioro efectivo lo mata ya, casi no vale la pena.
+        salud_al_terminar = patient.health - patient.effective_deterioration
         rescatable = 1.0 if salud_al_terminar > 0 else 0.2
 
         # Eficiencia de recursos: tratamientos cortos liberan camas antes.
@@ -127,10 +132,13 @@ class HumanAgent(Agent):
               f"| saturacion: {state.occupancy:.0%} ---")
         print("Pacientes en espera:")
         for i, p in enumerate(espera):
-            turnos_vida = "inf" if p.deterioration <= 0 else f"{p.health / p.deterioration:.1f}"
-            print(f"  [{i}] {p.id}  ESI {p.esi}  salud {p.health:.0f}  "
-                  f"deterioro/turno {p.deterioration:.0f}  "
-                  f"trat. {p.treatment_turns}t  vida~{turnos_vida}t")
+            turnos_vida = "inf" if p.turns_to_death == float("inf") else f"{p.turns_to_death:.1f}"
+            estado = _ESTADO_LEGIBLE.get(p.clinical_status.value, p.clinical_status.value)
+            crisis = " [CRISIS]" if p.in_crisis else ""
+            print(f"  [{i}] {p.id}  {p.condition_name:<9} ESI {p.esi}  "
+                  f"{estado:<13} salud {p.health:4.0f}/{p.max_health:.0f}  "
+                  f"vida~{turnos_vida:>4}t  trat.{p.treatment_turns}t{crisis}")
+            print(f"       sintoma: {p.symptom}")
 
         elegidos = self._pedir_indices(len(espera), free_beds)
         return [espera[i] for i in elegidos]

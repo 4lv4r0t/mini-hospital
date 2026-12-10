@@ -15,9 +15,10 @@ Idea para ampliar: cargar escenarios desde un archivo JSON para tener
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-from .models import ESI_LEVELS, Patient
+from .conditions import CONDITIONS, ConditionProfile
+from .models import Patient
 
 
 @dataclass
@@ -30,19 +31,9 @@ class ScenarioConfig:
     total_doctors: int = 2
     arrivals_per_turn: float = 1.5   # media de llegadas por turno (Poisson)
     seed: int | None = 42
-    # Pesos de gravedad por nivel ESI (1 critico .. 5 leve).
-    esi_weights: tuple[float, ...] = (0.1, 0.2, 0.35, 0.2, 0.15)
-
-
-# Parametros clinicos por nivel ESI: cuanto se deterioran y cuanto cuesta tratarlos.
-# ESI 1 es el mas grave: se deteriora rapido y necesita mas tratamiento.
-_ESI_PROFILE = {
-    1: {"health": (40, 60), "deterioration": (12, 18), "treatment_turns": (3, 4)},
-    2: {"health": (50, 70), "deterioration": (7, 11), "treatment_turns": (2, 3)},
-    3: {"health": (60, 85), "deterioration": (3, 6), "treatment_turns": (2, 2)},
-    4: {"health": (75, 95), "deterioration": (1, 3), "treatment_turns": (1, 2)},
-    5: {"health": (85, 100), "deterioration": (0, 1), "treatment_turns": (1, 1)},
-}
+    # Mezcla de enfermedades: clave de perfil -> peso relativo de aparicion.
+    # Si es None, se usa una mezcla uniforme de todos los perfiles.
+    condition_weights: dict[str, float] | None = None
 
 
 class PatientGenerator:
@@ -52,6 +43,20 @@ class PatientGenerator:
         self.config = config
         self._rng = random.Random(config.seed)
         self._counter = 0
+        self._profiles, self._weights = self._build_mix(config)
+
+    def _build_mix(
+        self, config: ScenarioConfig
+    ) -> tuple[list[ConditionProfile], list[float]]:
+        """Resuelve la mezcla de enfermedades del escenario."""
+        if config.condition_weights:
+            claves = list(config.condition_weights)
+            pesos = [config.condition_weights[k] for k in claves]
+        else:
+            claves = list(CONDITIONS)
+            pesos = [1.0] * len(claves)
+        profiles = [CONDITIONS[k] for k in claves]
+        return profiles, pesos
 
     def arrivals_for_turn(self, turn: int) -> list[Patient]:
         """Devuelve los pacientes que llegan en un turno dado."""
@@ -59,15 +64,12 @@ class PatientGenerator:
         return [self._make_patient(turn) for _ in range(n)]
 
     def _make_patient(self, turn: int) -> Patient:
-        esi = self._rng.choices(ESI_LEVELS, weights=self.config.esi_weights, k=1)[0]
-        profile = _ESI_PROFILE[esi]
+        profile = self._rng.choices(self._profiles, weights=self._weights, k=1)[0]
         self._counter += 1
-        return Patient(
-            id=f"E{self._counter:03d}",
-            esi=esi,
-            health=float(self._rng.randint(*profile["health"])),
-            deterioration=float(self._rng.randint(*profile["deterioration"])),
-            treatment_turns=self._rng.randint(*profile["treatment_turns"]),
+        return Patient.from_condition(
+            patient_id=f"E{self._counter:03d}",
+            profile=profile,
+            rng=self._rng,
             arrival_turn=turn,
         )
 
@@ -89,14 +91,19 @@ class PatientGenerator:
 SCENARIOS: dict[str, ScenarioConfig] = {
     "base": ScenarioConfig(name="base"),
     "tranquilo": ScenarioConfig(
-        name="tranquilo", arrivals_per_turn=0.8, total_beds=6, total_doctors=3
+        name="tranquilo",
+        arrivals_per_turn=0.8,
+        total_beds=6,
+        total_doctors=3,
+        condition_weights={"leve": 3, "pulmonar": 1, "cardiaca": 1},
     ),
     "saturado": ScenarioConfig(
         name="saturado",
-        arrivals_per_turn=3.0,
-        total_beds=4,
+        arrivals_per_turn=2.4,
+        total_beds=5,
         total_doctors=2,
-        esi_weights=(0.2, 0.3, 0.3, 0.1, 0.1),
+        # Oleada con muchos criticos: cardiacas, traumas y sepsis.
+        condition_weights={"cardiaca": 2, "trauma": 2, "sepsis": 2, "pulmonar": 1, "leve": 1},
     ),
 }
 

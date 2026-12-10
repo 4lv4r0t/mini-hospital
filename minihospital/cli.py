@@ -48,8 +48,22 @@ def _cmd_tournament(args: argparse.Namespace) -> int:
 def _cmd_scenarios(_: argparse.Namespace) -> int:
     print("Escenarios disponibles:")
     for name, cfg in SCENARIOS.items():
+        mezcla = cfg.condition_weights or "uniforme (todas)"
         print(f"  {name:<10} camas {cfg.total_beds} | medicos {cfg.total_doctors} | "
               f"llegadas/turno {cfg.arrivals_per_turn} | turnos {cfg.total_turns}")
+        print(f"             enfermedades: {mezcla}")
+    return 0
+
+
+def _cmd_conditions(_: argparse.Namespace) -> int:
+    from .conditions import CONDITIONS
+
+    print("Perfiles de enfermedad:")
+    for p in CONDITIONS.values():
+        print(f"  {p.name:<9} ESI {p.esi} | salud {p.health_range} | "
+              f"deterioro/turno {p.deterioration_range} | "
+              f"trat. {p.treatment_turns_range}t | ventana oro {p.golden_window}t")
+        print(f"             sintoma: {p.symptom}")
     return 0
 
 
@@ -75,6 +89,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_sc = sub.add_parser("scenarios", help="Lista los escenarios disponibles.")
     p_sc.set_defaults(func=_cmd_scenarios)
+
+    p_cond = sub.add_parser("conditions", help="Lista los perfiles de enfermedad.")
+    p_cond.set_defaults(func=_cmd_conditions)
 
     return parser
 
