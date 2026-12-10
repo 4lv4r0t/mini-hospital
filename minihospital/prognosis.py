@@ -86,6 +86,12 @@ def build_briefing(patient: Patient, info_level: InfoLevel) -> PatientBriefing:
     # El estado clinico visible esta siempre disponible fuera de BLIND.
     briefing.clinical_status = patient.clinical_status
 
+    # Descripcion clinica para decidir por sintomas (full y triage).
+    briefing.signs = patient.active_signs
+    briefing.body_system = patient.body_system
+    briefing.clinical_picture = patient.clinical_picture
+    briefing.needs_diagnosis = patient.needs_diagnosis
+
     # Valores reales del simulador.
     survival_real = _true_survival(patient)
     vida_real = patient.turns_to_death

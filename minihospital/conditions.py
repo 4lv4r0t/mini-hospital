@@ -37,6 +37,16 @@ class ConditionProfile:
     golden_window: int       # turnos de margen antes de descompensarse
     # Multiplicador al deterioro cuando se supera la ventana de oro.
     crisis_multiplier: float = 1.8
+    # --- Descripcion clinica (para que el agente decida por sintomas) ---
+    # Signos que presenta el paciente mientras esta estable/controlado.
+    signs: tuple[str, ...] = ()
+    # Signos de alarma que aparecen cuando el cuadro se agrava (critico/crisis).
+    warning_signs: tuple[str, ...] = ()
+    # Que organo/sistema compromete, como contexto breve.
+    body_system: str = ""
+    # Si el cuadro necesita una prueba confirmatoria para el tratamiento definitivo.
+    # Sin diagnostico, el tratamiento funciona pero es menos eficaz (mas lento).
+    needs_diagnosis: bool = False
 
     def roll_health(self, rng: random.Random) -> float:
         return float(rng.randint(*self.health_range))
@@ -61,6 +71,10 @@ CONDITIONS: dict[str, ConditionProfile] = {
         treatment_turns_range=(3, 4),
         golden_window=2,
         crisis_multiplier=2.0,
+        body_system="corazon y circulacion",
+        signs=("dolor toracico opresivo", "sudoracion fria", "dolor irradiado al brazo"),
+        warning_signs=("tension arterial cayendo", "arritmia", "perdida de consciencia"),
+        needs_diagnosis=True,
     ),
     "pulmonar": ConditionProfile(
         key="pulmonar",
@@ -73,6 +87,9 @@ CONDITIONS: dict[str, ConditionProfile] = {
         treatment_turns_range=(2, 3),
         golden_window=3,
         crisis_multiplier=1.9,
+        body_system="pulmones y oxigenacion",
+        signs=("respiracion agitada", "saturacion de oxigeno baja", "tos"),
+        warning_signs=("labios azulados (cianosis)", "uso de musculatura accesoria", "confusion por falta de oxigeno"),
     ),
     "trauma": ConditionProfile(
         key="trauma",
@@ -85,6 +102,10 @@ CONDITIONS: dict[str, ConditionProfile] = {
         treatment_turns_range=(3, 5),
         golden_window=1,
         crisis_multiplier=2.2,
+        body_system="multiples organos (lesion fisica)",
+        signs=("heridas visibles", "dolor intenso", "sangrado"),
+        warning_signs=("hemorragia activa", "shock hipovolemico", "tension arterial muy baja"),
+        needs_diagnosis=True,
     ),
     "sepsis": ConditionProfile(
         key="sepsis",
@@ -97,6 +118,9 @@ CONDITIONS: dict[str, ConditionProfile] = {
         treatment_turns_range=(3, 4),
         golden_window=2,
         crisis_multiplier=1.7,
+        body_system="infeccion generalizada",
+        signs=("fiebre alta", "frecuencia cardiaca elevada", "malestar general"),
+        warning_signs=("tension arterial en picado", "piel moteada", "desorientacion"),
     ),
     "leve": ConditionProfile(
         key="leve",
@@ -109,6 +133,9 @@ CONDITIONS: dict[str, ConditionProfile] = {
         treatment_turns_range=(1, 2),
         golden_window=8,
         crisis_multiplier=1.2,
+        body_system="sin compromiso vital",
+        signs=("molestia localizada", "constantes normales"),
+        warning_signs=("dolor que aumenta", "leve fiebre"),
     ),
 }
 

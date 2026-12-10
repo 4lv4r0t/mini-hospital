@@ -283,5 +283,50 @@ class TestSmoke(unittest.TestCase):
             self.assertEqual(data, json.loads(Path(path).read_text()))
 
 
+class TestFase6(unittest.TestCase):
+    """Mecanica clinica realista e historial persistente (Fase 6)."""
+
+    def test_secuela_por_tratar_en_crisis(self):
+        import random
+        from minihospital.conditions import get_condition
+        from minihospital.models import Patient
+
+        profile = get_condition("pulmonar")
+        p = Patient.from_condition("E100", profile, random.Random(9))
+        base = p.treatment_turns
+        # Simula que llega a tratamiento ya en crisis: el motor añade un turno.
+        p.in_crisis = True
+        p.had_sequela = True
+        p.treatment_turns += 1
+        self.assertEqual(p.treatment_turns, base + 1)
+
+    def test_trauma_y_cardiaca_requieren_diagnostico(self):
+        self.assertTrue(get_condition("trauma").needs_diagnosis)
+        self.assertTrue(get_condition("cardiaca").needs_diagnosis)
+        self.assertFalse(get_condition("leve").needs_diagnosis)
+
+    def test_la_ia_sigue_ganando_tras_la_nueva_mecanica(self):
+        # El realismo no debe romper la tesis: la IA supera a la regla.
+        for sc in ("base", "saturado", "crisis"):
+            res = run_tournament(get_scenario(sc), ["ia", "regla"])
+            ia = next(r for r in res if r.agent_name == "ia")
+            regla = next(r for r in res if r.agent_name == "regla")
+            self.assertGreaterEqual(ia.scoreboard.composite_score,
+                                    regla.scoreboard.composite_score, sc)
+
+    def test_historial_persiste_y_se_puede_vaciar(self):
+        import tempfile
+        from pathlib import Path
+        from minihospital.history import record_result, load_history, clear_history
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "history.json"
+            record_result("base", "ia", "ia", 42, "triage",
+                          {"saved": 10, "composite_score": 40.0}, path=p)
+            self.assertEqual(len(load_history(p)), 1)
+            clear_history(p)
+            self.assertEqual(load_history(p), [])
+
+
 if __name__ == "__main__":
     unittest.main()

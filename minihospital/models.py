@@ -86,6 +86,10 @@ class Patient:
     condition_name: str = "Leve"
     symptom: str = ""
     icon: str = ""
+    signs: tuple[str, ...] = ()
+    warning_signs: tuple[str, ...] = ()
+    body_system: str = ""
+    needs_diagnosis: bool = False
     max_health: float = 100.0
     golden_window: int = 8
     crisis_multiplier: float = 1.2
@@ -94,6 +98,8 @@ class Patient:
     turns_treated: int = 0
     turns_waiting: int = 0
     in_crisis: bool = False
+    had_sequela: bool = False    # True si se trato tarde (en crisis): secuela
+    undertreated_progress: float = 0.0  # avance fraccionado si se trata sin diagnostico
     treatment_start_turn: int | None = None
     resolved_turn: int | None = None
     # --- Diagnostico (Fase 2) ---
@@ -118,6 +124,10 @@ class Patient:
             condition_name=profile.name,
             symptom=profile.symptom,
             icon=profile.icon,
+            signs=profile.signs,
+            warning_signs=profile.warning_signs,
+            body_system=profile.body_system,
+            needs_diagnosis=profile.needs_diagnosis,
             max_health=health,
             golden_window=profile.golden_window,
             crisis_multiplier=profile.crisis_multiplier,
@@ -159,6 +169,32 @@ class Patient:
             return self.deterioration * self.crisis_multiplier
         return self.deterioration
 
+    @property
+    def active_signs(self) -> tuple[str, ...]:
+        """Signos clinicos que presenta AHORA, segun su estado.
+
+        Si esta critico o en crisis, aparecen tambien los signos de alarma.
+        """
+        if self.clinical_status == ClinicalStatus.CRITICAL or self.in_crisis:
+            return self.signs + self.warning_signs
+        return self.signs
+
+    @property
+    def clinical_picture(self) -> str:
+        """Descripcion clinica legible para que un agente decida por sintomas."""
+        estado = {
+            ClinicalStatus.STABLE: "estable",
+            ClinicalStatus.DETERIORATING: "empeorando",
+            ClinicalStatus.CRITICAL: "critico",
+        }[self.clinical_status]
+        signos = ", ".join(self.active_signs) if self.active_signs else "sin signos relevantes"
+        alarma = " Signos de alarma presentes." if (
+            self.clinical_status == ClinicalStatus.CRITICAL or self.in_crisis
+        ) else ""
+        sistema = f" Compromete {self.body_system}." if self.body_system else ""
+        return (f"Paciente {estado} con {self.symptom.lower()}.{sistema} "
+                f"Presenta: {signos}.{alarma}")
+
     def to_dict(self) -> dict:
         """Representacion serializable (JSON) para el front / logs.
 
@@ -173,11 +209,16 @@ class Patient:
             "condition_name": self.condition_name,
             "symptom": self.symptom,
             "icon": self.icon,
+            "signs": list(self.active_signs),
+            "body_system": self.body_system,
+            "clinical_picture": self.clinical_picture,
             "health": round(self.health, 1),
             "max_health": round(self.max_health, 1),
             "clinical_status": self.clinical_status.value,
             "status": self.status.value,
             "in_crisis": self.in_crisis,
+            "had_sequela": self.had_sequela,
+            "needs_diagnosis": self.needs_diagnosis,
             "turns_to_death": None if vida == float("inf") else round(vida, 1),
             "treatment_turns": self.treatment_turns,
             "turns_treated": self.turns_treated,
@@ -239,6 +280,11 @@ class PatientBriefing:
     estimate_margin: float | None = None             # +/- margen de la estimacion
     treatment_turns_estimate: int | None = None      # coste estimado de tratamiento
     diagnosed: bool = False                           # True si una prueba lo confirmo
+    # --- Descripcion clinica (para decidir por sintomas) ---
+    signs: tuple[str, ...] = ()                       # signos activos (None en BLIND)
+    body_system: str = ""                             # sistema comprometido
+    clinical_picture: str = ""                        # descripcion legible del cuadro
+    needs_diagnosis: bool = False                     # conviene prueba antes de tratar
 
     def human_summary(self) -> str:
         """Frase en lenguaje natural para el jugador humano (modo TRIAGE)."""
@@ -279,6 +325,10 @@ class PatientBriefing:
             "estimate_margin": self.estimate_margin,
             "treatment_turns_estimate": self.treatment_turns_estimate,
             "diagnosed": self.diagnosed,
+            "signs": list(self.signs),
+            "body_system": self.body_system,
+            "clinical_picture": self.clinical_picture,
+            "needs_diagnosis": self.needs_diagnosis,
             "summary": self.human_summary(),
         }
 
@@ -296,6 +346,10 @@ class HospitalState:
     total_beds: int
     total_doctors: int
     patients: list[Patient] = field(default_factory=list)
+    # --- Recursos de diagnostico (los rellena el motor; opcionales) ---
+    diagnostic_capacity: int = 0     # pruebas que la estacion procesa por turno
+    diagnostic_in_use: int = 0       # pruebas en proceso/cola ahora mismo
+    diagnostic_down: bool = False    # True si la estacion esta fuera de servicio
 
     @property
     def waiting(self) -> list[Patient]:
@@ -313,6 +367,16 @@ class HospitalState:
         return self.total_beds - len(self.in_treatment)
 
     @property
+    def doctors_busy(self) -> int:
+        """Medicos ocupados: cada medico avanza un tratamiento por turno."""
+        return min(len(self.in_treatment), self.total_doctors)
+
+    @property
+    def doctors_free(self) -> int:
+        """Medicos sin tratamiento asignado este turno."""
+        return max(0, self.total_doctors - self.doctors_busy)
+
+    @property
     def occupancy(self) -> float:
         """Saturacion de camas en [0, 1]. 1.0 = hospital lleno."""
         if self.total_beds == 0:
@@ -328,6 +392,18 @@ class HospitalState:
             "total_doctors": self.total_doctors,
             "free_beds": self.free_beds,
             "occupancy": round(self.occupancy, 3),
+            "resources": {
+                "doctors_total": self.total_doctors,
+                "doctors_busy": self.doctors_busy,
+                "doctors_free": self.doctors_free,
+                "beds_total": self.total_beds,
+                "beds_busy": len(self.in_treatment),
+                "beds_free": self.free_beds,
+                "machines_total": self.diagnostic_capacity,
+                "machines_busy": min(self.diagnostic_in_use, self.diagnostic_capacity),
+                "machines_free": max(0, self.diagnostic_capacity - self.diagnostic_in_use),
+                "machines_down": self.diagnostic_down,
+            },
             "patients": [p.to_dict() for p in self.patients],
             "waiting_ids": [p.id for p in self.waiting],
             "in_treatment_ids": [p.id for p in self.in_treatment],

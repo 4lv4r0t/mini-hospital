@@ -157,6 +157,10 @@ class AIAgent(Agent):
         """True si vale la pena gastar una prueba para despejar incertidumbre."""
         if b.diagnosed or b.survival_estimate is None:
             return False
+        # Cuadros que necesitan confirmacion (trauma, cardiaca): priorizar prueba,
+        # porque tratarlos sin diagnostico es menos eficaz.
+        if b.needs_diagnosis:
+            return True
         # Banda intermedia (moderado/alto) = la info extra puede cambiar la decision.
         return b.prognosis_band in (PrognosisBand.MODERATE, PrognosisBand.HIGH)
 

@@ -10,7 +10,9 @@ import secrets
 from .agents import Decision, make_agent
 from .arena import run_tournament
 from .engine import Simulation
+from .history import clear_history, load_history, record_result
 from .models import InfoLevel
+from .rules_api import build_rules, rules_as_text
 from .scenarios import SCENARIOS, get_scenario
 
 ROOT = Path(__file__).parent / 'web'
@@ -41,8 +43,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, [{'name': n, 'beds': c.total_beds, 'doctors': c.total_doctors,
                                       'turns': c.total_turns, 'arrivals': c.arrivals_per_turn,
                                       'seed': c.seed, 'events': [e.label for e in c.events]} for n, c in SCENARIOS.items()])
+        if path == '/api/rules':
+            return self.reply(200, build_rules())
+        if path == '/api/rules.txt':
+            return self.reply(200, rules_as_text().encode('utf-8'), 'text/plain; charset=utf-8')
+        if path == '/api/history':
+            return self.reply(200, load_history())
         files = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
-                 '/style.css': ('style.css', 'text/css; charset=utf-8')}
+                 '/style.css': ('style.css', 'text/css; charset=utf-8'), '/agent.html': ('agent.html', 'text/html; charset=utf-8')}
         if path not in files:
             return self.reply(404, {'error': 'No encontrado'})
         name, kind = files[path]
@@ -66,13 +74,17 @@ class Handler(BaseHTTPRequestHandler):
                     agent_name = data.get('agent', 'ia')
                     if agent_name not in ('ia', 'regla', 'humano', 'torneo'):
                         raise ValueError('Agente no valido')
+                    label = str(data.get('label', '') or '')[:40]
                     sim = Simulation(cfg, make_agent('regla' if agent_name in ('humano', 'torneo') else agent_name), info_level=InfoLevel.TRIAGE)
                     session = secrets.token_urlsafe(18)
-                    SESSIONS[session] = (sim, agent_name)
+                    SESSIONS[session] = [sim, agent_name, label, seed]
                     return self.reply(200, {'session': session, 'view': view(sim)})
+                if self.path == '/api/history/clear':
+                    clear_history()
+                    return self.reply(200, {'ok': True})
                 if self.path != '/api/step':
                     return self.reply(404, {'error': 'No encontrado'})
-                sim, agent_name = SESSIONS[data['session']]
+                sim, agent_name, label, seed = SESSIONS[data['session']]
                 state, briefs, free, slots = sim.prepare_turn()
                 if agent_name in ('humano', 'torneo'):
                     patients = {p.id: p for p in state.waiting}
@@ -88,9 +100,15 @@ class Handler(BaseHTTPRequestHandler):
                 score = sim.result().scoreboard.to_dict()
                 response = {'snapshot': snapshot, 'score': score, 'done': sim.is_done}
                 if sim.is_done:
+                    # Registrar en el historial persistente (benchmarking).
+                    record_result(sim.config.name, agent_name, label, seed,
+                                  sim.info_level.value, score)
                     if agent_name == 'torneo':
                         others = run_tournament(sim.config, ['ia', 'regla'], info_level=InfoLevel.TRIAGE)
                         response['comparison'] = [{'agent': r.agent_name, **r.scoreboard.to_dict()} for r in others] + [{'agent': 'humano', **score}]
+                        for r in others:
+                            record_result(sim.config.name, r.agent_name, r.agent_name,
+                                          seed, InfoLevel.TRIAGE.value, r.scoreboard.to_dict())
                     del SESSIONS[data['session']]
                 else:
                     response['view'] = view(sim)

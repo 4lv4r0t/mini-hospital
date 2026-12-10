@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MiniHospital | Modo Agente</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  .agent-wrap{max-width:900px;margin:0 auto;padding:30px 6% 60px}
+  .agent-wrap h1{font-size:28px}
+  .step{background:#fff;border:1px solid #e3eeee;border-radius:13px;padding:20px 24px;margin:16px 0;box-shadow:0 8px 30px #315a5b0a}
+  .step h3{margin:0 0 8px;color:#147a75}
+  .num{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:#147a75;color:#fff;font-size:13px;margin-right:8px}
+  pre{background:#0f1c20;color:#d6e3e2;border-radius:10px;padding:14px 16px;overflow-x:auto;font-size:12.5px;line-height:1.55;position:relative}
+  pre code{font-family:Consolas,Menlo,monospace}
+  .copy{position:absolute;top:8px;right:8px;background:#1d3a3a;color:#8fd3c6;border:0;border-radius:6px;padding:5px 10px;font-size:11px;cursor:pointer}
+  .copy:hover{background:#2a5250}
+  .pill{display:inline-block;background:#e8f7f2;color:#278d7e;border-radius:20px;padding:3px 10px;font-size:11px;font-weight:700;margin-right:6px}
+  .muted{color:#7b9694;font-size:13px}
+  a.back{color:#178c7d;font-weight:700;text-decoration:none;font-size:13px}
+  table{margin-top:8px}
+</style></head>
+<body><div class="shell">
+<header><div class="brand"><span class="brand-icon">✚</span><div><strong>mini<span>hospital</span></strong><small>MODO AGENTE</small></div></div>
+<div class="header-right"><a class="back" href="/">← volver al hospital</a></div></header>
+
+<div class="agent-wrap">
+<div class="eyebrow">INTERFAZ PARA AGENTES DE IA</div>
+<h1>Juega el simulador desde otra IA<span style="color:#27ad95">.</span></h1>
+<p class="muted">Abre otra sesión de un asistente (Kiro, Claude, Codex…), pégale el bloque del paso 1 y deja que juegue la guardia llamando a esta API. El agente lee las reglas, observa el estado y decide a quién atender, turno a turno.</p>
+
+<div class="step">
+  <h3><span class="num">1</span>Instrucciones para pegar al agente</h3>
+  <p class="muted">Copia esto en la otra sesión. Da por hecho que el servidor corre en <code>http://127.0.0.1:8000</code> y que el agente puede ejecutar <code>curl</code>.</p>
+  <pre><button class="copy" onclick="cp(this)">copiar</button><code id="prompt">Vas a jugar a MiniHospital como si fueras el MEDICO RESPONSABLE DEL TRIAJE de un
+servicio de urgencias real. No juegas por puntos: cada paciente es una vida.
+Razona clinicamente (gravedad, riesgo vital inmediato, ventana terapeutica) y
+justifica cada decision como en una evaluacion clinica de verdad. Interactuas por
+HTTP contra http://127.0.0.1:8000 usando curl.
+
+PASO 1 - Lee las reglas y el criterio clinico (hazlo una vez):
+  curl -s http://127.0.0.1:8000/api/rules.txt
+
+PASO 2 - Inicia una guardia en modo "humano" (tu tomas las decisiones). Pon tu
+nombre de modelo en "label" para que quede registrado en el historial/benchmark:
+  curl -s -X POST http://127.0.0.1:8000/api/start \
+       -H "Content-Type: application/json" \
+       -d '{"scenario":"saturado","agent":"humano","seed":42,"label":"tu-modelo"}'
+  Guarda el campo "session" de la respuesta. El campo "view" es el estado inicial.
+
+PASO 3 - Bucle de turnos. Lee "view.state" (camas, recursos, saturacion),
+"view.test_slots" y "view.queue" (pacientes con sintomas, signos, clinical_picture
+y pronostico). Decide con criterio clinico a quien INGRESAR (hasta free_beds) y a
+quien PROBAR (hasta test_slots). Recuerda: trauma y cardiaca conviene diagnosticarlos
+antes; no dejes que un grave entre en crisis por esperar. Avanza:
+  curl -s -X POST http://127.0.0.1:8000/api/step \
+       -H "Content-Type: application/json" \
+       -d '{"session":"&lt;SESSION&gt;","admit":["E001"],"tests":[]}'
+  La respuesta trae "view" (nuevo estado) y "done". Repite hasta done=true.
+
+PASO 4 - Cuando done=true, lee "score" (marcador final). Tu partida queda
+guardada en el historial para comparar tu desempeno con el de otros agentes.
+
+En cada turno explica tu razonamiento clinico: a quien atiendes, a quien dejas
+esperar y con que riesgo, y por que. Objetivo: salvar al mayor numero sin colapsar
+el servicio (puntaje compuesto 0-100).</code></pre>
+</div>
+
+<div class="step">
+  <h3><span class="num">2</span>Endpoints disponibles</h3>
+  <table>
+    <thead><tr><th>Método</th><th>Ruta</th><th>Para qué</th></tr></thead>
+    <tbody>
+      <tr><td><span class="pill">GET</span></td><td><code>/api/rules</code></td><td>Reglas completas en JSON</td></tr>
+      <tr><td><span class="pill">GET</span></td><td><code>/api/rules.txt</code></td><td>Reglas en texto (para pegar al agente)</td></tr>
+      <tr><td><span class="pill">GET</span></td><td><code>/api/scenarios</code></td><td>Escenarios disponibles</td></tr>
+      <tr><td><span class="pill">POST</span></td><td><code>/api/start</code></td><td>Inicia guardia → devuelve <code>session</code> y <code>view</code></td></tr>
+      <tr><td><span class="pill">POST</span></td><td><code>/api/step</code></td><td>Aplica decisión y avanza un turno</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="step">
+  <h3><span class="num">3</span>Observación (lo que ve el agente cada turno)</h3>
+  <pre><button class="copy" onclick="cp(this)">copiar</button><code>{
+  "view": {
+    "state": { "turn": 3, "total_turns": 30, "total_beds": 5,
+               "free_beds": 2, "occupancy": 0.6,
+               "waiting_ids": ["E007","E008"], "in_treatment_ids": ["E003"] },
+    "test_slots": 2,
+    "events": ["pico de llegadas"],
+    "briefings": {
+      "E007": { "condition_name":"Sepsis", "esi":2, "clinical_status":"critical",
+                "prognosis_band":"severe", "survival_estimate":0.22,
+                "turns_to_death_estimate":1.4, "diagnosed":false }
+    }
+  }
+}</code></pre>
+  <p class="muted">El agente mira <code>briefings</code> (pronóstico por paciente en espera) y responde con IDs.</p>
+</div>
+
+<div class="step">
+  <h3><span class="num">4</span>Acción (lo que responde el agente)</h3>
+  <pre><button class="copy" onclick="cp(this)">copiar</button><code>{ "session": "&lt;SESSION&gt;", "admit": ["E007"], "tests": ["E008"] }</code></pre>
+  <p class="muted"><code>admit</code>: a quién dar cama (≤ free_beds). <code>tests</code>: a quién hacer prueba (≤ test_slots). Solo IDs de pacientes en espera.</p>
+</div>
+
+<div class="step">
+  <h3><span class="num">5</span>Ver las reglas ahora</h3>
+  <p class="muted">Botón para cargar <code>/api/rules.txt</code> en esta misma página.</p>
+  <button class="primary" onclick="loadRules()">Mostrar reglas</button>
+  <pre id="rulesbox" hidden><code id="rulestext"></code></pre>
+</div>
+
+</div>
+<footer><span>✚ &nbsp; MINIHOSPITAL · MODO AGENTE</span><span>Interfaz HTTP para agentes de IA</span></footer>
+</div>
+<script>
+function cp(btn){const code=btn.parentElement.querySelector('code');navigator.clipboard.writeText(code.textContent).then(()=>{const t=btn.textContent;btn.textContent='copiado ✓';setTimeout(()=>btn.textContent=t,1200)})}
+async function loadRules(){const r=await fetch('/api/rules.txt');document.getElementById('rulestext').textContent=await r.text();document.getElementById('rulesbox').hidden=false}
+</script>
+</body></html>

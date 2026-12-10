@@ -190,6 +190,9 @@ class Simulation:
             total_beds=self.config.total_beds,
             total_doctors=self.config.total_doctors,
             patients=self._patients,
+            diagnostic_capacity=self._station.capacity_per_turn,
+            diagnostic_in_use=self._station.queue_length,
+            diagnostic_down=self._station.out_of_service,
         )
 
     def _build_briefings(self, state: HospitalState) -> dict[str, PatientBriefing]:
@@ -252,7 +255,24 @@ class Simulation:
             key=lambda p: (p.esi, -p.in_crisis, p.treatment_start_turn or 0),
         )
         for p in en_tratamiento[: self.config.total_doctors]:
-            p.turns_treated += 1
+            # (b) Secuela por tratamiento tardio: si el paciente llego a esta cama
+            # ya en crisis, el cuadro deja secuela y el tratamiento cuesta mas
+            # (se registra una sola vez, al primer turno de tratamiento efectivo).
+            if p.in_crisis and not p.had_sequela:
+                p.had_sequela = True
+                p.treatment_turns += 1
+
+            # (b) Diagnostico previo (version suave): si el cuadro requiere prueba
+            # confirmatoria y aun no esta diagnosticado, el tratamiento avanza mas
+            # lento (solo cuenta medio turno). Tratar a ciegas es menos eficaz.
+            if p.needs_diagnosis and not p.diagnosed:
+                p.undertreated_progress += 0.5
+                avance = int(p.undertreated_progress)
+                p.undertreated_progress -= avance
+            else:
+                avance = 1
+            p.turns_treated += avance
+
             # Tratar estabiliza: el tratamiento frena la crisis y recupera salud
             # de forma gradual (no instantanea), hasta el techo de salud inicial.
             if p.in_crisis:
