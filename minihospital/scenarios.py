@@ -138,6 +138,15 @@ SCENARIOS: dict[str, ScenarioConfig] = {
         # Oleada con muchos criticos: cardiacas, traumas y sepsis.
         condition_weights={"cardiaca": 2, "trauma": 2, "sepsis": 2, "pulmonar": 1, "leve": 1},
     ),
+    "afluencia": ScenarioConfig(
+        name="afluencia",
+        # Dificultad intermedia entre 'tranquilo' y los escenarios de crisis:
+        # mas ritmo y mezcla mas grave, pero sin eventos adversariales.
+        arrivals_per_turn=1.6,
+        total_beds=5,
+        total_doctors=3,
+        condition_weights={"leve": 2, "pulmonar": 2, "cardiaca": 1, "sepsis": 1},
+    ),
     # --- Escenarios adversariales (Fase 4) ---
     "crisis": ScenarioConfig(
         name="crisis",

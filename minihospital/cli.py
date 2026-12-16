@@ -1,13 +1,16 @@
 """Interfaz de linea de comandos de MiniHospital.
 
-Parte del ROL B (compañero). Es el punto de entrada para jugar desde la
-terminal. Cuando exista un front bonito, consumira estas mismas funciones y
-modelos; esta CLI queda como modo de referencia / depuracion.
+Punto de entrada para jugar, comparar agentes y lanzar la interfaz web desde la
+terminal.
 
 Uso:
+  python -m minihospital.cli web                 # interfaz web en el navegador
+  python -m minihospital.cli scenarios           # lista escenarios y eventos
+  python -m minihospital.cli conditions          # perfiles de enfermedad
   python -m minihospital.cli play --scenario base --agent ia
   python -m minihospital.cli play --scenario saturado --agent humano
   python -m minihospital.cli tournament --scenario saturado --agents ia regla
+  python -m minihospital.cli record --scenario base --agent ia
 """
 
 from __future__ import annotations

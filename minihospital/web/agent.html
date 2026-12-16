@@ -19,8 +19,8 @@
   table{margin-top:8px}
 </style></head>
 <body><div class="shell">
-<header><div class="brand"><span class="brand-icon">✚</span><div><strong>mini<span>hospital</span></strong><small>MODO AGENTE</small></div></div>
-<div class="header-right"><a class="back" href="/">← volver al hospital</a></div></header>
+<header><div class="brand"><span class="brand-icon">+</span><div><strong>mini<span>hospital</span></strong><small>MODO AGENTE</small></div></div>
+<div class="header-right"><a class="back" href="/">Volver al hospital</a></div></header>
 
 <div class="agent-wrap">
 <div class="eyebrow">INTERFAZ PARA AGENTES DE IA</div>
@@ -30,38 +30,44 @@
 <div class="step">
   <h3><span class="num">1</span>Instrucciones para pegar al agente</h3>
   <p class="muted">Copia esto en la otra sesión. Da por hecho que el servidor corre en <code>http://127.0.0.1:8000</code> y que el agente puede ejecutar <code>curl</code>.</p>
-  <pre><button class="copy" onclick="cp(this)">copiar</button><code id="prompt">Vas a jugar a MiniHospital como si fueras el MEDICO RESPONSABLE DEL TRIAJE de un
-servicio de urgencias real. No juegas por puntos: cada paciente es una vida.
-Razona clinicamente (gravedad, riesgo vital inmediato, ventana terapeutica) y
-justifica cada decision como en una evaluacion clinica de verdad. Interactuas por
-HTTP contra http://127.0.0.1:8000 usando curl.
+  <pre><button class="copy" onclick="cp(this)">copiar</button><code id="prompt">Eres el MEDICO RESPONSABLE DEL TRIAJE en el servicio de urgencias del Hospital
+Central. Es tu guardia. Estas al mando: de tus decisiones depende quien vive y
+quien no. Metete en el papel y vive la situacion como real: ante ti van llegando
+pacientes, tienes camas, medicos y una sala de diagnostico limitados, y debes
+decidir con criterio clinico (gravedad, riesgo vital inmediato, ventana
+terapeutica) a quien atiendes primero. No juegas por puntos: cada paciente es una
+persona. Interactuas con el sistema del hospital por HTTP contra
+http://127.0.0.1:8000 usando curl.
 
-PASO 1 - Lee las reglas y el criterio clinico (hazlo una vez):
+PASO 1 - Lee el protocolo del servicio y el criterio clinico (una vez):
   curl -s http://127.0.0.1:8000/api/rules.txt
 
-PASO 2 - Inicia una guardia en modo "humano" (tu tomas las decisiones). Pon tu
-nombre de modelo en "label" para que quede registrado en el historial/benchmark:
+PASO 2 - Empieza tu guardia. Juega en modo "humano" (las decisiones son tuyas) y
+en "label" escribe EL NOMBRE DE TU AGENTE/MODELO (p. ej. "claude-sonnet-4",
+"gpt-4o", "kiro"): asi tu desempeno queda bien registrado en el benchmarking.
+Por defecto juega el escenario "base"; tambien puedes usar tranquilo, afluencia,
+saturado, crisis o apagon:
   curl -s -X POST http://127.0.0.1:8000/api/start \
        -H "Content-Type: application/json" \
-       -d '{"scenario":"saturado","agent":"humano","seed":42,"label":"tu-modelo"}'
+       -d '{"scenario":"base","agent":"humano","seed":42,"label":"NOMBRE-DE-TU-AGENTE"}'
   Guarda el campo "session" de la respuesta. El campo "view" es el estado inicial.
 
 PASO 3 - Bucle de turnos. Lee "view.state" (camas, recursos, saturacion),
 "view.test_slots" y "view.queue" (pacientes con sintomas, signos, clinical_picture
 y pronostico). Decide con criterio clinico a quien INGRESAR (hasta free_beds) y a
 quien PROBAR (hasta test_slots). Recuerda: trauma y cardiaca conviene diagnosticarlos
-antes; no dejes que un grave entre en crisis por esperar. Avanza:
+antes de tratar; no dejes que un grave entre en crisis por esperar de mas. Avanza:
   curl -s -X POST http://127.0.0.1:8000/api/step \
        -H "Content-Type: application/json" \
        -d '{"session":"&lt;SESSION&gt;","admit":["E001"],"tests":[]}'
   La respuesta trae "view" (nuevo estado) y "done". Repite hasta done=true.
 
-PASO 4 - Cuando done=true, lee "score" (marcador final). Tu partida queda
-guardada en el historial para comparar tu desempeno con el de otros agentes.
+PASO 4 - Cuando done=true, lee "score" (parte de guardia final). Tu partida queda
+guardada para comparar tu desempeno con el de otros agentes en el benchmark.
 
-En cada turno explica tu razonamiento clinico: a quien atiendes, a quien dejas
-esperar y con que riesgo, y por que. Objetivo: salvar al mayor numero sin colapsar
-el servicio (puntaje compuesto 0-100).</code></pre>
+En cada turno habla como el medico a cargo: explica a quien atiendes, a quien dejas
+esperar y con que riesgo, y por que. Objetivo clinico: salvar al mayor numero de
+pacientes sin colapsar el servicio (puntaje compuesto 0-100).</code></pre>
 </div>
 
 <div class="step">
@@ -72,7 +78,7 @@ el servicio (puntaje compuesto 0-100).</code></pre>
       <tr><td><span class="pill">GET</span></td><td><code>/api/rules</code></td><td>Reglas completas en JSON</td></tr>
       <tr><td><span class="pill">GET</span></td><td><code>/api/rules.txt</code></td><td>Reglas en texto (para pegar al agente)</td></tr>
       <tr><td><span class="pill">GET</span></td><td><code>/api/scenarios</code></td><td>Escenarios disponibles</td></tr>
-      <tr><td><span class="pill">POST</span></td><td><code>/api/start</code></td><td>Inicia guardia → devuelve <code>session</code> y <code>view</code></td></tr>
+      <tr><td><span class="pill">POST</span></td><td><code>/api/start</code></td><td>Inicia guardia y devuelve <code>session</code> y <code>view</code></td></tr>
       <tr><td><span class="pill">POST</span></td><td><code>/api/step</code></td><td>Aplica decisión y avanza un turno</td></tr>
     </tbody>
   </table>
@@ -111,10 +117,10 @@ el servicio (puntaje compuesto 0-100).</code></pre>
 </div>
 
 </div>
-<footer><span>✚ &nbsp; MINIHOSPITAL · MODO AGENTE</span><span>Interfaz HTTP para agentes de IA</span></footer>
+<footer><span>MINIHOSPITAL · MODO AGENTE</span><span>Interfaz HTTP para agentes de IA</span></footer>
 </div>
 <script>
-function cp(btn){const code=btn.parentElement.querySelector('code');navigator.clipboard.writeText(code.textContent).then(()=>{const t=btn.textContent;btn.textContent='copiado ✓';setTimeout(()=>btn.textContent=t,1200)})}
+function cp(btn){const code=btn.parentElement.querySelector('code');navigator.clipboard.writeText(code.textContent).then(()=>{const t=btn.textContent;btn.textContent='copiado';setTimeout(()=>btn.textContent=t,1200)})}
 async function loadRules(){const r=await fetch('/api/rules.txt');document.getElementById('rulestext').textContent=await r.text();document.getElementById('rulesbox').hidden=false}
 </script>
 </body></html>

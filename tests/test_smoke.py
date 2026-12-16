@@ -328,5 +328,51 @@ class TestFase6(unittest.TestCase):
             self.assertEqual(load_history(p), [])
 
 
+class TestRevision(unittest.TestCase):
+    """Cubre los huecos detectados en la revision previa al commit."""
+
+    def test_afluencia_es_dificultad_intermedia(self):
+        # Debe existir y quedar entre tranquilo y saturado en supervivencia.
+        from minihospital.scenarios import get_scenario
+        get_scenario("afluencia")  # no lanza
+        tr = run_simulation(get_scenario("tranquilo"), make_agent("ia")).scoreboard
+        af = run_simulation(get_scenario("afluencia"), make_agent("ia")).scoreboard
+        sa = run_simulation(get_scenario("saturado"), make_agent("ia")).scoreboard
+        self.assertGreaterEqual(tr.survival_rate, af.survival_rate)
+        self.assertGreaterEqual(af.survival_rate, sa.survival_rate)
+
+    def test_benchmark_tolera_entradas_sin_score(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from minihospital.history import build_benchmark
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "history.json"
+            # Entrada corrupta (sin 'score') junto a una valida.
+            p.write_text(json.dumps([
+                {"label": "vieja", "scenario": "base"},
+                {"label": "ok", "scenario": "base", "agent": "ia",
+                 "score": {"composite_score": 50.0, "saved": 7}},
+            ]))
+            b = build_benchmark(p)  # no debe lanzar KeyError
+            labels = [pl["label"] for pl in b["players"]]
+            self.assertIn("ok", labels)
+            self.assertNotIn("vieja", labels)
+
+    def test_get_replay_devuelve_turnos_o_none(self):
+        import tempfile
+        from pathlib import Path
+        from minihospital.history import record_result, get_replay
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "history.json"
+            e = record_result("base", "ia", "ia", 42, "triage",
+                              {"composite_score": 1.0},
+                              replay=[{"turn": 1}, {"turn": 2}], path=p)
+            self.assertEqual(len(get_replay(e["id"], path=p)), 2)
+            self.assertIsNone(get_replay("inexistente", path=p))
+
+
 if __name__ == "__main__":
     unittest.main()

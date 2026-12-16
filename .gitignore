@@ -23,3 +23,7 @@ htmlcov/
 # Salidas del simulador
 runs/
 *.log
+
+# Documentacion y artefactos locales (no forman parte del repo)
+docs/
+semantic-review/
